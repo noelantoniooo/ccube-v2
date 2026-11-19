@@ -1,0 +1,120 @@
+C-CUBE v2  -  QUICK START (test build)
+===============================================================================
+
+REQUIREMENTS
+  * Windows 10 or 11, 64-bit. Nothing to install (the .NET runtime is bundled).
+  * Network access from this PC to: the InExpress SQL Server, the C-Cube SQL
+    Server (optional), and the PLC (Siemens S7, TCP port 102).
+
+
+1. RUN IT
+-------------------------------------------------------------------------------
+  * Copy this whole folder to the PC (e.g. C:\CCube\App). Keep the "Assets"
+    folder next to CCube.exe.
+  * Double-click CCube.exe.
+  * If Windows SmartScreen says "Windows protected your PC", click
+    More info -> Run anyway. (This test build is not code-signed.)
+  * The app opens full screen and CANNOT be closed from its own window - this
+    is deliberate for an operator station. To close it:
+        Ctrl+Shift+Esc  ->  Task Manager  ->  CCube  ->  End task
+
+
+2. CONFIGURE IT  (Configuration button, top-right)
+-------------------------------------------------------------------------------
+  The screen is read-only until you click EDIT and enter the admin password:
+
+        Admin password:  Admin#2026
+
+  (While editing, use "Change password..." to set your own, then Save.)
+
+  Fill in:
+  * Station ID
+  * InExpress database - Server, Database, Windows login OR SQL user/password,
+    Validate procedure (default: dbo.usp_ValidateCase), timeout.
+    Click "Test InExpress connection".
+  * C-Cube database (history) - optional. Leave blank to keep history in the
+    CSV backup only. To use it, first create the table (see section 4).
+  * PLC - IP address, Rack (0), Slot (1 for S7-1200), Data block number
+    (default 100). Click "Test PLC reachability".
+
+  Click SAVE, then restart the app (End task, run CCube.exe again).
+
+  Settings are stored in C:\ProgramData\CCube\settings.json
+  (database passwords are stored encrypted).
+
+
+3. WHAT THE APP EXPECTS
+-------------------------------------------------------------------------------
+  INEXPRESS STORED PROCEDURE
+    Input : @Barcode NVARCHAR(50)
+    Output: exactly ONE row with columns
+              Id INT, ProductDescription NVARCHAR, FaCode NVARCHAR, IsValid BIT
+            IsValid = 1 -> PASS.  Anything else (0, no row, error, timeout
+            over the configured seconds) -> REJECT.
+
+  PLC DATA BLOCK  (default DB100)
+    In TIA Portal: "Optimized block access" must be OFF on this data block,
+    and PUT/GET communication must be enabled on the CPU.
+
+    Byte layout used by this build:
+
+      PLC writes, app reads              App writes, PLC reads
+      ---------------------------        ---------------------------------
+      0    SeqNo         Int             48    AckSeqNo     Int
+      2    Barcode       String[40]      50.0  ResultValid  Bool
+      44   PlcHeartbeat  Int             50.1  ResultGood   Bool (1=keep, 0=reject)
+      46.0 ScannerNoRead Bool            52    ResultCode   Int
+      46.1 PlcReady      Bool            54    PcHeartbeat  Int
+                                         56.0  PcOnline     Bool
+
+    * PlcHeartbeat must keep changing (e.g. +1 every 500 ms). If it stops for
+      2 seconds the app shows the PLC as NOT RESPONDING and does not process
+      cases.
+    * For each new case: write Barcode + ScannerNoRead first, then increase
+      SeqNo by 1 LAST. The app answers and writes AckSeqNo = SeqNo LAST, which
+      means the verdict is ready to read.
+    * ResultCode: 0 Ok, 1 NotValid, 2 ScannerNoRead, 3 BadBarcode, 4 Timeout,
+      5 Error, 6 NotReady.
+
+    If your data block uses different byte positions, send us the offsets -
+    it is a one-file change on our side.
+
+
+4. HISTORY DATABASE  (optional)
+-------------------------------------------------------------------------------
+  Create an empty database for C-Cube, then run ccube-schema.sql (included in
+  this folder) against it. It creates dbo.ScanHistory. WARNING: if a
+  dbo.ScanHistory table already exists in that database it is dropped and
+  recreated, so only run it on a new/empty database.
+
+  Every scan is ALSO written to a daily CSV backup in C:\CCube\History\.
+
+
+5. TESTING WITHOUT THE CONVEYOR
+-------------------------------------------------------------------------------
+  Click "Manual Scan", type or scan a barcode, press Enter. It is validated
+  against InExpress exactly like a PLC case and saved to history, but no
+  signal is sent to the PLC.
+
+
+6. MACHINE # MASKING  (optional)
+-------------------------------------------------------------------------------
+  Masking keeps cases from selected case-packer machines (the PLC is told
+  GOOD) while still validating and logging their real result. The list of
+  machine numbers comes from settings.json and starts EMPTY on a new install.
+  To fill it, close the app, open C:\ProgramData\CCube\settings.json in
+  Notepad and set, for example:
+
+        "AllMachines": [11, 12, 13, 14, 15],
+
+  Save, start the app, then tick machines under Configuration -> Machine #
+  masking.
+
+
+7. TROUBLESHOOTING
+-------------------------------------------------------------------------------
+  * Health strip (under the header): GREEN = confirmed OK, RED = not
+    connected / not responding. Every case is rejected while InExpress is red.
+  * The Event Logs panel shows what the app is doing. The full log file is in
+    %LocalAppData%\CCube\logs\ccube-YYYYMMDD.log  - please send it to us with
+    any issue.

@@ -11,10 +11,16 @@
 #
 # Options:
 #     .\scripts\publish.ps1 -SingleFile   (bundle into one big CCube.exe)
+#     .\scripts\publish.ps1 -SingleFile -Zip
+#         (also zip it into dist\CCube-v2-YYYYMMDD.zip - one file to hand over)
+#
+# Every publish also includes README-FIRST.txt (from docs\QUICK-START.txt) and
+# ccube-schema.sql, so whoever receives the folder knows how to set it up.
 # ----------------------------------------------------------------------------
 
 param(
     [switch]$SingleFile,
+    [switch]$Zip,
     [string]$Output = ""
 )
 
@@ -44,9 +50,24 @@ if ($SingleFile) {
 
 dotnet @args
 
-if ($LASTEXITCODE -eq 0) {
-    Write-Host "`nDone. Deployable app is in:`n  $Output" -ForegroundColor Green
-    Write-Host "Copy that whole folder to the plant PC and run CCube.exe." -ForegroundColor Green
-} else {
+if ($LASTEXITCODE -ne 0) {
     Write-Host "`nPublish FAILED." -ForegroundColor Red
+    exit 1
+}
+
+# Ship the set-up guide and the history-table script alongside the exe.
+Copy-Item "$root\docs\QUICK-START.txt" "$Output\README-FIRST.txt"
+Copy-Item "$root\database\01-ccube-schema.sql" "$Output\ccube-schema.sql"
+
+Write-Host "`nDone. Deployable app is in:`n  $Output" -ForegroundColor Green
+Write-Host "Copy that whole folder to the plant PC and run CCube.exe." -ForegroundColor Green
+
+if ($Zip) {
+    $distDir = "$root\dist"
+    New-Item -ItemType Directory -Force -Path $distDir | Out-Null
+    $zipPath = "$distDir\CCube-v2-$(Get-Date -Format 'yyyyMMdd').zip"
+    if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+    Write-Host "`nZipping..." -ForegroundColor Cyan
+    Compress-Archive -Path "$Output\*" -DestinationPath $zipPath
+    Write-Host "Zip ready to hand over:`n  $zipPath" -ForegroundColor Green
 }
