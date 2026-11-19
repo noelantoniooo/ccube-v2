@@ -8,7 +8,8 @@ C-Cube is a **shipping-case (cigarette box) validation station** on a factory co
 A Siemens **S7-1200 PLC** tells the app when a case is in position and hands it the case **barcode**
 (the scanner writes into the PLC; the app never talks to the scanner directly). The app asks the
 plant **InExpress** MES database "is this case valid?", writes **PASS/REJECT** back to the PLC (which
-physically keeps or ejects the case), and logs every scan to its own **CCube** database.
+physically keeps or ejects the case), and logs every scan to its own **CCube** database and a
+daily **CSV** backup.
 
 This is a C# rebuild of the original VB.NET app (`C:\Users\Asus\Projects\CCubev1`).
 
@@ -30,11 +31,15 @@ This is a C# rebuild of the original VB.NET app (`C:\Users\Asus\Projects\CCubev1
 
 - **C# / .NET 10**, **WinForms** (code-behind, no XAML/MVVM), **single project**.
 - **S7.NET plus** (`S7netplus`) for the PLC. **Microsoft.Data.SqlClient** for SQL Server.
-- Config in **`%ProgramData%\CCube\settings.json`** (secrets DPAPI-encrypted).
+- Config in **`%ProgramData%\CCube\settings.json`** (secrets DPAPI-encrypted; encrypted DB
+  passwords only decrypt on the PC that saved them).
 - **Manual Scan** is a button on the run screen that opens a panel where the operator
   types/scans a barcode by hand; it runs the *exact same* validate → display → save path
   as a PLC case (through `ScanEngine.ManualCheck` → the same `Report()`), only it writes
   nothing back to the PLC.
+- There is **no Demo mode** in the current build: `MainForm` always creates `S7PlcLink`.
+  **Manual Scan** is the no-hardware test path, but it still needs a working InExpress
+  connection. Older docs (`DESIGN.md`, `CONFIGURATION.md`) still mention a Demo mode.
 - The run screen is a **light/dark industrial HMI** (see `Forms/Theme.cs`, toggle in the
   header). It opens maximized and **cannot be closed from the UI** (no minimize/maximize/
   close buttons, Alt+F4 blocked — only Task Manager can end it). It auto-scans (no start/
@@ -53,13 +58,13 @@ This is a C# rebuild of the original VB.NET app (`C:\Users\Asus\Projects\CCubev1
 |---|---|
 | `Program.cs` | App start-up: single-instance guard, opens `MainForm`. |
 | `Forms/` | The screens: `MainForm` (operator run screen), `SettingsForm`, `AdminPromptForm`, `Theme`. |
-| `Plc/` | The PLC contract + link. `Db100Layout`/`Db100Frame`/`S7Data` = the byte format; `IPlcLink` with `S7PlcLink` (real) and `DemoPlcLink` (fake); `ResultCode` (verdict reasons). |
-| `Core/` | The logic: `ScanEngine` (the loop), `Validation`, `HealthMonitor`, `Settings*`, `CredentialProtector`, `PasswordHasher`, `AppLog`. |
+| `Plc/` | The PLC contract + link. `Db100Layout`/`Db100Frame`/`S7Data` = the byte format; `IPlcLink` with `S7PlcLink` (real S7-1200 link); `ResultCode` (verdict reasons). |
+| `Core/` | The logic: `ScanEngine` (the loop), `Validation`, `HealthMonitor`, `Settings*`, `CredentialProtector`, `PasswordHasher`, `ConnectionTester`, `AppLog`. |
 | `Data/` | SQL seams: `IValidator`+`InExpressValidator` (the validate SP call → `CaseResult`), `IHistorySink` with `SqlHistoryRepository` (INSERT ScanHistory), `CsvHistoryRepository` (daily CSV backup) and `CompositeHistorySink` (writes to both at once). |
 | `Models/` | Small data holders like `ScanRecord`. |
-| `database/` | SQL scripts: CCube schema + the InExpress validate proc (reference stub). |
+| `database/` | `01-ccube-schema.sql` (creates/drops `dbo.ScanHistory`; run only on a new/empty DB) and `02-inexpress-validate.sql` (dummy `InExpress2` proc for local testing). |
 | `scripts/` | `build.ps1`, `start.ps1`, `publish.ps1`, `watch-log.ps1`, `clear-history.ps1`. |
-| `docs/` | `DESIGN.md` (living spec) and `HOW-TO-BUILD-RUN-DEBUG.md`. |
+| `docs/` | `DESIGN.md` (living spec), `CODE-TOUR.md` (file-by-file guide), `CONFIGURATION.md`, `HOW-TO-BUILD-RUN-DEBUG.md`, `QUICK-START.txt` (client set-up guide, shipped as README-FIRST.txt in every publish), `inexpress/` (the PMI contract + reference SQL), and the Project Overview `.docx` hand-outs. |
 
 ## The scan loop (the heart of the app)
 
@@ -78,8 +83,9 @@ This is a C# rebuild of the original VB.NET app (`C:\Users\Asus\Projects\CCubev1
 7. Save the scan to history — to **both** the CCube DB and a daily **CSV** backup (the boss
    wants two copies), off the critical path so neither can stall the line.
 
-Two heartbeats run continuously (~500 ms): watch the **PLC heartbeat** (detect a hung PLC) and
-pulse our own **PC heartbeat** (so the PLC fail-safe-rejects if we die).
+Two heartbeats run continuously: watch the **PLC heartbeat** (expected to change ~every 500 ms;
+frozen for 2 s means the PLC is hung) and pulse our own **PC heartbeat** each loop (~200 ms), so
+the PLC fail-safe-rejects if the PC dies.
 
 **Machine # masking** (Configuration → checkbox + a grid of machine #s, stored in `settings.json`
 under `Masking`). The roster of machines shown is `Masking.AllMachines`, a plain array that lives
@@ -96,7 +102,7 @@ so it doesn't violate the fail-safe rule (it's an explicit config, not silence).
 ```powershell
 .\scripts\build.ps1      # compile
 .\scripts\start.ps1      # build + run
-.\scripts\publish.ps1    # make the deployable, self-contained plant build
+.\scripts\publish.ps1 -SingleFile -Zip   # deployable self-contained build -> dist\CCube-v2-YYYYMMDD.zip
 .\scripts\watch-log.ps1  # watch live logs
 .\scripts\clear-history.ps1   # wipe dbo.ScanHistory on a TEST DB (asks to confirm; -IncludeCsv, -Force)
 ```
@@ -104,12 +110,38 @@ so it doesn't violate the fail-safe rule (it's an explicit config, not silence).
 Or in **Visual Studio 2022**: open `CCube.slnx`, press **F5**. (Visual Studio is recommended for the
 WinForms drag-and-drop designer; VS Code works too but has no visual designer.)
 
+`publish.ps1` always copies `docs\QUICK-START.txt` to `README-FIRST.txt` and
+`database\01-ccube-schema.sql` to `ccube-schema.sql` beside the exe; `-Zip` writes the hand-over
+zip to `dist\` (git-ignored). The publish output is **self-contained win-x64**, so the plant PC
+needs no .NET, Visual Studio, or SQL client installed.
+
+To test without a PLC, use **Manual Scan**: it validates and saves through the same path as a
+case but sends nothing to the PLC. It still needs a working InExpress connection.
+
+## Deployment (new plant PC)
+
+- Copy the published folder (keep `Assets\` beside `CCube.exe`) and run `CCube.exe`.
+- First run creates `%ProgramData%\CCube\settings.json` with the default admin password
+  **`Admin#2026`** — change it during configuration.
+- Create an empty CCube database and run `01-ccube-schema.sql`; ensure the real InExpress proc
+  exists and the C-Cube login has `EXECUTE` on it. The C-Cube login needs `SELECT`/`INSERT` on
+  `dbo.ScanHistory`.
+- Configure Station ID, InExpress, CCube, and PLC through Configuration, use the Test buttons,
+  Save, then restart. `HistoryCsvFolder` and `Masking.AllMachines` are JSON-only settings.
+- PLC prerequisites: reachable on **TCP 102**, "optimized block access" **OFF**, and PUT/GET
+  enabled on the CPU.
+- DB passwords are DPAPI machine-scoped: if `settings.json` is copied to another PC, re-enter
+  them there.
+
 ## Integration items still open (confirm before plant deployment)
 
 - **InExpress stored proc** is not final. PMI's contract: `usp_ValidateCase(@Barcode)` returns
   ONE row `Id INT, ProductDescription NVARCHAR, FaCode NVARCHAR, IsValid BIT`. This is isolated
   in `Data/InExpressValidator.cs`; the local dummy (`database/02-inexpress-validate.sql`, a seeded
   `dbo.CaseData` table) simulates it. Confirm the final name/params/columns with PMI.
+- **Missing `IsValid` column risk** — `InExpressValidator` falls back to the first returned column
+  when no `IsValid` column exists. If a renamed pass/fail column comes back with `Id` first, that
+  could be misread as a PASS. Proposed fix: treat a missing `IsValid` column as REJECT.
 - **PLC data-block number + byte offsets** live in `Plc/Db100Layout.cs`; confirm against the real
   TIA Portal program. The DB must have "optimized block access" **off** and PUT/GET enabled.
 - **Connection strings / PLC IP / station id** are configured per-machine in `settings.json` — no
