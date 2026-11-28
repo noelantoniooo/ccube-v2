@@ -38,17 +38,16 @@ can be used as soon as the screen opens.
 ```json
 "AccountGroups": {
     "Domain": "",
-    "Admin":      [ "PMFTC_CCube_Admin", "acct_group1" ],
-    "Supervisor": [ "PMFTC_CCube_Supervisor", "acct_group2" ],
-    "Default":    [ "PMFTC_CCube_Default", "acct_group3" ],
+    "Admin":      [],
+    "Supervisor": [],
+    "Default":    [],
     "DevTestUsers": []
 }
 ```
 
-- Replace the placeholder names with the real PMFTC Active Directory group names.
-  A user matches if **any** of their AD groups (direct or nested) equals an entry.
-  Both the group's short name (`SamAccountName`) and display name are compared.
-  An entry of `*` matches every user (handy in `Default`; use with care in `Admin`).
+- Replace these empty lists with the real PMFTC Active Directory group names
+  in `settings.json` before plant use. A user matches if **any** of their AD
+  groups (direct or nested) equals an entry.
 - `Domain` — leave blank to use the domain this PC is joined to. Set it (e.g.
   `"PMFTC"`) to force a specific domain.
 - `DevTestUsers` is a **local-only** fallback used when the PC is **not** joined to

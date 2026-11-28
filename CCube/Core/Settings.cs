@@ -117,11 +117,11 @@ public sealed class AccountGroupSettings
     // is joined to.
     public string Domain { get; set; } = "";
 
-    // Prefilled placeholder group names — replace with the real PMFTC Active
-    // Directory group names in settings.json.
-    public List<string> Admin { get; set; } = new() { "PMFTC_CCube_Admin", "acct_group1" };
-    public List<string> Supervisor { get; set; } = new() { "PMFTC_CCube_Supervisor", "acct_group2" };
-    public List<string> Default { get; set; } = new() { "PMFTC_CCube_Default", "acct_group3" };
+    // Placeholder group names are intentionally EMPTY. Replace these with the
+    // real PMFTC Active Directory group names in settings.json before plant use.
+    public List<string> Admin { get; set; } = new();
+    public List<string> Supervisor { get; set; } = new();
+    public List<string> Default { get; set; } = new();
 
     // Optional test users used ONLY when this PC is not joined to an AD domain
     // (for local dev/testing without plant AD). Ignored on domain-joined PCs.
