@@ -49,6 +49,10 @@
     <PackageReference Include="System.DirectoryServices.AccountManagement" Version="11.0.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ApplicationIcon Include="Assets\ml-logo.ico" />
+  </ItemGroup>
+
   <!-- Images shipped next to the .exe (copied into bin on build). The header logo
        is loaded from here at run time. -->
   <ItemGroup>

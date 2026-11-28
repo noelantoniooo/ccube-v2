@@ -47,6 +47,22 @@ public partial class MainForm : Form
         }
 
         LoadLogo();
+
+        // Use the same ML+ logo as the app's taskbar / window icon so the banner
+        // and the taskbar icon match.
+        try
+        {
+            string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "ml-logo.ico");
+            if (File.Exists(iconPath))
+            {
+                Icon = new Icon(iconPath, 48, 48);
+            }
+        }
+        catch (Exception ex)
+        {
+            AppLog.Warn("Could not set the window icon from the ML+ logo.", ex);
+        }
+
         BuildHealthStrip();
         BuildProductInfo();
 
