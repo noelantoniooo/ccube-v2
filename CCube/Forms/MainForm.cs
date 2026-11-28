@@ -644,11 +644,22 @@ public partial class MainForm : Form
     {
         try
         {
-            using var form = new SettingsForm(_settings);
+            // Reload settings so edits to AccountGroups in settings.json take
+            // effect immediately on login without needing a restart first.
+            AppSettings latest = SettingsStore.Load();
+
+            using var login = new LoginPromptForm(latest.AccountGroups);
+            if (login.ShowDialog(this) != DialogResult.OK || login.Result is not { Succeeded: true } auth)
+            {
+                return;
+            }
+
+            using var form = new SettingsForm(latest, auth);
             form.ShowDialog(this);
 
             if (form.SavedChanges)
             {
+                _settings = latest;
                 var answer = MessageBox.Show(
                     "Settings saved. Restart C-Cube now to apply them?",
                     "C-Cube", MessageBoxButtons.YesNo, MessageBoxIcon.Question);

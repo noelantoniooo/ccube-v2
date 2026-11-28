@@ -432,7 +432,7 @@ form mostly *displays* what the engine hands it.
 
 **What they are:** `Settings.cs` defines the *shape* of everything configurable
 (InExpress connection, CCube connection, PLC IP/rack/slot/DB number, station id,
-admin password hash, theme). `SettingsStore.cs` loads/saves that to
+theme, machine # masking, AccountGroups). `SettingsStore.cs` loads/saves that to
 `%ProgramData%\CCube\settings.json`.
 
 **Why it matters for you:** this is how the app moves from your laptop to the plant
@@ -514,18 +514,21 @@ order of usefulness to a newcomer:
   `%LocalAppData%\CCube\logs\ccube-YYYYMMDD.log` **and** raises an `Entry` event
   that `MainForm` shows in the Event Logs panel. **This is your #1 debugging
   tool** — `scripts/watch-log.ps1` tails it live.
-- **`CredentialProtector.cs`** — DPAPI encrypt/decrypt so DB passwords in
-  `settings.json` are ciphertext (`enc:` prefix), never plain text.
-- **`PasswordHasher.cs`** — PBKDF2 hash/verify for the single admin password that
-  gates editing Settings. Stored only as a hash.
+- **`CredentialProtector.cs`** — DPAPI encrypt/decrypt so DB passwords (and local
+  dev test-user passwords) in `settings.json` are ciphertext (`enc:` prefix), never
+  plain text.
+- **`AuthService.cs`** — validates the login typed into the Configuration prompt
+  against Active Directory (or the local `DevTestUsers` fallback on a non-domain
+  PC) and maps the user's AD groups to `Admin` / `Supervisor` / `Default`.
 - **`ConnectionTester.cs`** — the "Test connection" buttons in Settings use this to
   try a DB/PLC connection without saving anything.
 
 ### `Forms/` — the rest of the screens
 
-- **`SettingsForm.cs`** — read-only config viewer that becomes editable after the
-  admin password. Writes `settings.json`. Also where you change the admin password.
-- **`AdminPromptForm.cs`** — the little "enter admin password" dialog.
+- **`SettingsForm.cs`** — read-only config viewer that becomes editable after
+  clicking **Edit** (no password prompt). Writes `settings.json`. Hides the PLC
+  section for non-Admin roles.
+- **`LoginPromptForm.cs`** — the AD sign-in dialog shown when Configuration is clicked.
 - **`Theme.cs`** — all colours and fonts, plus the light/dark switch. Change the
   look here, not scattered across forms.
 
@@ -625,7 +628,7 @@ the bug we hit locally: the test DB had an older table with `BatchNumber` /
    (and/or set `InExpress.ProcName` in settings for a rename).
 2. **Create the CCube `ScanHistory` table** on the real CCube server by running
    `database/01-ccube-schema.sql`. Don't hand-edit an old table — run the script.
-3. **Open Settings in the app** (admin password), fill in:
+3. **Open Settings in the app** (sign in with your AD account), fill in:
    - InExpress: server, database, auth (Windows or SQL user/pass).
    - CCube: server, database, auth.
    - PLC: IP address, rack, slot, DB number (from TIA Portal — a PMI item).
@@ -658,7 +661,7 @@ differs. Everything else is configuration + SQL scripts.
 | PLC LED red / "NOT RESPONDING" | PLC heartbeat not advancing — PLC program or network. `ScanEngine.Tick` watchdog. |
 | UI looks wrong (spacing/colour/layout) | `MainForm.Designer.cs`, `MainForm.cs` build methods, `Theme.cs`. Not a logic bug. |
 | App won't start / crashes on launch | `Program.cs` catch block + the log file (`%LocalAppData%\CCube\logs`). |
-| Can't edit Settings | Admin password (`AdminPromptForm` + `PasswordHasher`). |
+| Can't open/edit Settings | AD login (`LoginPromptForm` + `AuthService`); check `AccountGroups` in `settings.json` and the log line for the denied login. |
 
 **Golden debugging habit:** run `scripts/watch-log.ps1` in a terminal while the app
 runs. Nearly every meaningful step logs a line; the log is a narration of exactly

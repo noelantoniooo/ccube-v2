@@ -21,11 +21,16 @@ REQUIREMENTS
 
 2. CONFIGURE IT  (Configuration button, top-right)
 -------------------------------------------------------------------------------
-  The screen is read-only until you click EDIT and enter the admin password:
+  Click CONFIGURATION and sign in with your PMFTC Active Directory username and
+  password (there is no separate admin password). The app maps your AD groups to
+  the AccountGroups lists in settings.json:
 
-        Admin password:  Admin#2026
+        Admin       -> sees everything, including the PLC section
+        Supervisor  -> sees everything EXCEPT the PLC section
+        Default     -> sees everything EXCEPT the PLC section
 
-  (While editing, use "Change password..." to set your own, then Save.)
+  A user in none of the listed groups cannot open Configuration.
+  The screen is read-only until you click EDIT (no extra password prompt).
 
   Fill in:
   * Station ID
@@ -35,12 +40,18 @@ REQUIREMENTS
   * C-Cube database (history) - optional. Leave blank to keep history in the
     CSV backup only. To use it, first create the table (see section 4).
   * PLC - IP address, Rack (0), Slot (1 for S7-1200), Data block number
-    (default 100). Click "Test PLC reachability".
+    (default 100). Click "Test PLC reachability".  (Admin only.)
 
   Click SAVE, then restart the app (End task, run CCube.exe again).
 
   Settings are stored in C:\ProgramData\CCube\settings.json
-  (database passwords are stored encrypted).
+  (passwords are stored encrypted).
+
+  BEFORE REAL USE: replace the placeholder group names in "AccountGroups" with
+  the real PMFTC Active Directory group names, then restart. On a laptop that is
+  NOT joined to the PMFTC domain, use "DevTestUsers" in the same section to sign
+  in for testing.  (DevTestUsers is temporary — for development only — and will
+  be removed once real PMFTC AD groups are in place.)
 
 
 3. WHAT THE APP EXPECTS

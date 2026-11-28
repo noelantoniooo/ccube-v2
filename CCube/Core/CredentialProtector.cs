@@ -9,9 +9,8 @@
 // Encrypted values are marked with an "enc:" prefix so we can tell them apart
 // from a value someone typed by hand into the file.
 //
-// This is for secrets we need to get BACK (to build a connection string). For
-// the admin password - which we only ever CHECK - we use one-way hashing
-// instead (see PasswordHasher).
+// This is for secrets we need to get BACK (to build a connection string or
+// validate local dev test users).
 // -----------------------------------------------------------------------------
 
 using System.Security.Cryptography;

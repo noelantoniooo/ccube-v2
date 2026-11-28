@@ -46,6 +46,7 @@
   <ItemGroup>
     <PackageReference Include="S7netplus" Version="0.20.0" />
     <PackageReference Include="Microsoft.Data.SqlClient" Version="6.0.1" />
+    <PackageReference Include="System.DirectoryServices.AccountManagement" Version="11.0.0" />
   </ItemGroup>
 
   <!-- Images shipped next to the .exe (copied into bin on build). The header logo

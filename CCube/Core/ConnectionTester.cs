@@ -4,7 +4,7 @@
 // tries to reach the thing and reports back a friendly yes/no message. None of
 // these ever throw - they catch their own errors and return the message.
 //
-// These are harmless read-only checks, so they DON'T require the admin password.
+// These are harmless read-only checks, so they need no login prompt.
 // -----------------------------------------------------------------------------
 
 using Microsoft.Data.SqlClient;

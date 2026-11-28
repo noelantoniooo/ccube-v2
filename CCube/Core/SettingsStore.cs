@@ -7,9 +7,9 @@
 // often won't let a normal user write into Program Files. ProgramData is shared
 // per-machine and writable.
 //
-// On save, the two DB passwords are ENCRYPTED (CredentialProtector). On load,
-// they're decrypted back for the app to use. The admin password is stored only
-// as a hash (PasswordHasher). First run creates the file with default values.
+// On save, sensitive passwords (DB and any local dev test-user passwords) are
+// ENCRYPTED (CredentialProtector). On load, they're decrypted back for the app
+// to use. First run creates the file with default values.
 // -----------------------------------------------------------------------------
 
 using System.Text.Json;
@@ -18,9 +18,6 @@ namespace CCube.Core;
 
 public static class SettingsStore
 {
-    /// <summary>The admin password a brand-new install starts with. Change it in-app.</summary>
-    public const string DefaultAdminPassword = "Admin#2026";
-
     public static string SettingsFolder { get; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "CCube");
 
@@ -35,24 +32,38 @@ public static class SettingsStore
         {
             if (!File.Exists(FilePath))
             {
-                AppLog.Info("No settings file found; creating defaults (Demo mode).");
-                AppSettings defaults = CreateDefaults();
+                AppLog.Info("No settings file found; creating defaults.");
+                AppSettings defaults = new();
                 Save(defaults);
                 return defaults;
             }
 
             string json = File.ReadAllText(FilePath);
             AppSettings settings = JsonSerializer.Deserialize<AppSettings>(json, JsonOptions)
-                                   ?? CreateDefaults();
+                                   ?? new AppSettings();
 
-            // Decrypt the DB passwords for use while the app runs.
+            // A hand-edited settings.json can put "null" where a list belongs.
+            // Put the empty lists back so login and masking never trip over null.
+            settings.AccountGroups.Admin ??= new List<string>();
+            settings.AccountGroups.Supervisor ??= new List<string>();
+            settings.AccountGroups.Default ??= new List<string>();
+            settings.AccountGroups.DevTestUsers ??= new List<DevTestUser>();
+            settings.Masking.AllMachines ??= new List<int>();
+            settings.Masking.MaskedMachines ??= new List<int>();
+
+            // Decrypt saved passwords for use while the app runs.
             settings.InExpress.Password = CredentialProtector.Unprotect(settings.InExpress.Password);
             settings.CCube.Password = CredentialProtector.Unprotect(settings.CCube.Password);
-
-            // Safety net: never leave the admin gate with no password set.
-            if (string.IsNullOrEmpty(settings.Admin.PasswordHash))
+            foreach (DevTestUser user in settings.AccountGroups.DevTestUsers)
             {
-                settings.Admin.PasswordHash = PasswordHasher.Hash(DefaultAdminPassword);
+                user.Password = CredentialProtector.Unprotect(user.Password);
+            }
+
+            // Migrate older settings.json files that don't have AccountGroups yet.
+            if (!json.Contains("\"AccountGroups\"", StringComparison.Ordinal))
+            {
+                AppLog.Info("Upgrading settings.json to include AccountGroups.");
+                Save(settings);
             }
 
             AppLog.Info($"Settings loaded (Station='{settings.StationId}').");
@@ -61,30 +72,34 @@ public static class SettingsStore
         catch (Exception ex)
         {
             AppLog.Error("Failed to load settings; falling back to defaults.", ex);
-            return CreateDefaults();
+            return new AppSettings();
         }
     }
 
-    /// <summary>Save settings (encrypting DB passwords on disk). Throws on failure
+    /// <summary>Save settings (encrypting passwords on disk). Throws on failure
     /// so the UI can tell the user it didn't save.</summary>
     public static void Save(AppSettings settings)
     {
+        string inExpressPlain = settings.InExpress.Password;
+        string ccubePlain = settings.CCube.Password;
+        var testUserPlain = settings.AccountGroups.DevTestUsers
+            .Select(u => u.Password)
+            .ToList();
+
         try
         {
             Directory.CreateDirectory(SettingsFolder);
 
-            // Temporarily swap in encrypted passwords for writing, then restore the
-            // plaintext so the running app keeps working.
-            string inExpressPlain = settings.InExpress.Password;
-            string ccubePlain = settings.CCube.Password;
+            // Temporarily swap in encrypted passwords for writing, then restore
+            // plaintext in finally so the running app keeps working.
             settings.InExpress.Password = CredentialProtector.Protect(inExpressPlain);
             settings.CCube.Password = CredentialProtector.Protect(ccubePlain);
+            foreach (DevTestUser user in settings.AccountGroups.DevTestUsers)
+            {
+                user.Password = CredentialProtector.Protect(user.Password);
+            }
 
             string json = JsonSerializer.Serialize(settings, JsonOptions);
-
-            settings.InExpress.Password = inExpressPlain;
-            settings.CCube.Password = ccubePlain;
-
             File.WriteAllText(FilePath, json);
             AppLog.Info($"Settings saved to {FilePath}.");
         }
@@ -93,12 +108,14 @@ public static class SettingsStore
             AppLog.Error("Failed to save settings.", ex);
             throw;
         }
-    }
-
-    private static AppSettings CreateDefaults()
-    {
-        var settings = new AppSettings();
-        settings.Admin.PasswordHash = PasswordHasher.Hash(DefaultAdminPassword);
-        return settings;
+        finally
+        {
+            settings.InExpress.Password = inExpressPlain;
+            settings.CCube.Password = ccubePlain;
+            for (int i = 0; i < testUserPlain.Count && i < settings.AccountGroups.DevTestUsers.Count; i++)
+            {
+                settings.AccountGroups.DevTestUsers[i].Password = testUserPlain[i];
+            }
+        }
     }
 }

@@ -24,8 +24,8 @@ This is a C# rebuild of the original VB.NET app (`C:\Users\Asus\Projects\CCubev1
    *after* the verdict is sent and must never delay it.
 4. **Never trust input.** All SQL uses parameters (never string concatenation). Barcodes are
    validated for plausibility before use.
-5. **Secrets are never plain text.** DB passwords are DPAPI-encrypted in `settings.json`; the admin
-   password is stored only as a PBKDF2 hash.
+5. **Secrets are never plain text.** DB passwords (and any local dev test-user passwords)
+   are DPAPI-encrypted in `settings.json`; Configuration access uses Active Directory login.
 
 ## Tech stack (locked)
 
@@ -57,9 +57,9 @@ This is a C# rebuild of the original VB.NET app (`C:\Users\Asus\Projects\CCubev1
 | Folder | What's in it |
 |---|---|
 | `Program.cs` | App start-up: single-instance guard, opens `MainForm`. |
-| `Forms/` | The screens: `MainForm` (operator run screen), `SettingsForm`, `AdminPromptForm`, `Theme`. |
+| `Forms/` | The screens: `MainForm` (operator run screen), `SettingsForm`, `LoginPromptForm`, `Theme`. |
 | `Plc/` | The PLC contract + link. `Db100Layout`/`Db100Frame`/`S7Data` = the byte format; `IPlcLink` with `S7PlcLink` (real S7-1200 link); `ResultCode` (verdict reasons). |
-| `Core/` | The logic: `ScanEngine` (the loop), `Validation`, `HealthMonitor`, `Settings*`, `CredentialProtector`, `PasswordHasher`, `ConnectionTester`, `AppLog`. |
+| `Core/` | The logic: `ScanEngine` (the loop), `Validation`, `HealthMonitor`, `Settings*`, `AuthService`, `CredentialProtector`, `ConnectionTester`, `AppLog`. |
 | `Data/` | SQL seams: `IValidator`+`InExpressValidator` (the validate SP call → `CaseResult`), `IHistorySink` with `SqlHistoryRepository` (INSERT ScanHistory), `CsvHistoryRepository` (daily CSV backup) and `CompositeHistorySink` (writes to both at once). |
 | `Models/` | Small data holders like `ScanRecord`. |
 | `database/` | `01-ccube-schema.sql` (creates/drops `dbo.ScanHistory`; run only on a new/empty DB) and `02-inexpress-validate.sql` (dummy `InExpress2` proc for local testing). |
@@ -121,8 +121,14 @@ case but sends nothing to the PLC. It still needs a working InExpress connection
 ## Deployment (new plant PC)
 
 - Copy the published folder (keep `Assets\` beside `CCube.exe`) and run `CCube.exe`.
-- First run creates `%ProgramData%\CCube\settings.json` with the default admin password
-  **`Admin#2026`** — change it during configuration.
+- First run creates `%ProgramData%\CCube\settings.json` with placeholder `AccountGroups`
+  (`Admin`, `Supervisor`, `Default`) — populate these with the real PMFTC Active Directory
+  group names (and set `AccountGroups.Domain` if needed).
+- Clicking **Configuration** prompts for AD credentials (`LoginPromptForm` → `AuthService`):
+  `Admin` sees all sections; `Supervisor` and `Default` do not see the PLC configuration.
+  `DevTestUsers` in `AccountGroups` only applies when the PC is not joined to an AD domain.
+  DevTestUsers is temporary — development/testing only — and will be removed in a future
+  release once real PMFTC Active Directory group names are in place.
 - Create an empty CCube database and run `01-ccube-schema.sql`; ensure the real InExpress proc
   exists and the C-Cube login has `EXECUTE` on it. The C-Cube login needs `SELECT`/`INSERT` on
   `dbo.ScanHistory`.

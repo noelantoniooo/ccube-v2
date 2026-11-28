@@ -1,18 +1,16 @@
 // SettingsForm.cs
 // -----------------------------------------------------------------------------
-// The Configuration screen. It shows every setting the app uses and lets an
-// admin change them.
+// The Configuration screen. It shows settings allowed for the signed-in user's
+// role (resolved via AD AccountGroups) and lets them edit without a second
+// password prompt:
+//   * Admin               - sees and can edit everything (including PLC).
+//   * Supervisor/Default  - sees and can edit General, DBs, and Machine # masking
+//                           (PLC configuration section is hidden).
 //
 // Two states:
-//   * READ-ONLY (the default) - you can look and you can use "Test connection",
-//     but every field is disabled.
-//   * EDITING - after you click "Edit" and enter the admin password, the fields
-//     unlock. "Save" writes them (encrypting DB passwords) and asks you to
-//     restart so the app picks them up.
-//
-// This form is built in code (rather than the visual designer) because it's just
-// a long list of labelled boxes - a helper method (AddText/AddNumber/AddCheck)
-// keeps it short and consistent. Read it top to bottom.
+//   * READ-ONLY (default on open) - view and run "Test connection" checks.
+//   * EDITING (after clicking "Edit") - fields unlock; "Save" writes them
+//     (encrypting sensitive passwords) and offers a restart.
 // -----------------------------------------------------------------------------
 
 using CCube.Core;
@@ -22,12 +20,16 @@ namespace CCube.Forms;
 public sealed class SettingsForm : Form
 {
     private readonly AppSettings _settings;
+    private readonly AuthResult _auth;
+    private readonly bool _canSeePlc;
 
     // True if the user saved changes (so the caller can offer to restart).
     public bool SavedChanges { get; private set; }
 
-    // Every control the admin may edit - toggled together by SetEditable().
+    // Every control the user may edit - toggled together by SetEditable().
     private readonly List<Control> _editable = new();
+    // Controls belonging to the PLC section (hidden for non-Admin roles).
+    private readonly List<Control> _plcControls = new();
 
     // General
     private TextBox _station = null!;
@@ -51,15 +53,19 @@ public sealed class SettingsForm : Form
     private Panel _maskPanel = null!;
     private readonly Dictionary<int, CheckBox> _machineChecks = new();
     // Buttons
-    private Button _editButton = null!, _saveButton = null!, _changeAdminButton = null!;
+    private Button _editButton = null!, _saveButton = null!;
     private Label _lockState = null!;
 
-    public SettingsForm(AppSettings settings)
+    public SettingsForm(AppSettings settings, AuthResult auth)
     {
         _settings = settings;
+        _auth = auth;
+        _canSeePlc = auth.Role == UserRole.Admin;
+
         BuildUi();
         LoadFromSettings();
-        SetEditable(false); // always start locked
+        ApplyRoleVisibility();
+        SetEditable(false); // always start read-only; Edit unlocks directly
 
         // Re-flow once the form is actually shown - before that, Control.Visible
         // reports false for everything, so the reflow can't tell what's hidden.
@@ -135,9 +141,9 @@ public sealed class SettingsForm : Form
         Controls.Add(_body);
 
         int y = 8;
-        _lockState = MakeLabel("🔒  Read-only. Click Edit and enter the admin password to change.",
-            24, y, Theme.Muted);
+        _lockState = MakeLabel("", 24, y, Theme.Muted);
         _lockState.AutoSize = true;
+        _lockState.MaximumSize = new Size(650, 0);
         _body.Controls.Add(_lockState);
         RegisterRow(y, 40, _lockState);
         y += 40;
@@ -182,7 +188,8 @@ public sealed class SettingsForm : Form
         _ccIntegrated.CheckedChanged += (_, _) =>
             ApplyIntegratedToggle(_ccIntegrated, _ccUser, _ccPass, _ccUserLbl, _ccPassLbl);
 
-        // --- PLC ---
+        // --- PLC (visible only to Admin) ---
+        int plcStart = _rows.Count;
         y = Section("PLC (Siemens S7-1200)", y);
         _plcIp = AddText("IP address", ref y);
         _plcRack = AddNumber("Rack", ref y, 0, 7);
@@ -195,6 +202,13 @@ public sealed class SettingsForm : Form
             string ip = _plcIp.Text.Trim();
             await RunTest(btnTestPlc, _plcResult, () => ConnectionTester.TestPlc(ip));
         };
+        for (int i = plcStart; i < _rows.Count; i++)
+        {
+            foreach ((Control c, _) in _rows[i].Items)
+            {
+                _plcControls.Add(c);
+            }
+        }
 
         // --- Machine # masking ---
         y = Section("Machine # masking", y);
@@ -206,9 +220,6 @@ public sealed class SettingsForm : Form
             _maskPanel.Visible = _maskEnabled.Checked;
             RelayoutBody();
         };
-
-        // (No Security section on the page - the admin password is only asked for
-        // when you click Edit, and can be changed from the button in the bar below.)
 
         // --- Bottom button bar ---
         var bar = new Panel { Dock = DockStyle.Bottom, Height = 56, BackColor = Theme.SurfaceAlt };
@@ -235,23 +246,11 @@ public sealed class SettingsForm : Form
         leftButtons.Controls.Add(_saveButton);
         leftButtons.Controls.Add(closeButton);
 
-        // "Change password…" sits on the right and is only shown while editing.
-        _changeAdminButton = BarButton("Change password…", Theme.Panel);
-        _changeAdminButton.Width = 174;
-        _changeAdminButton.ForeColor = Theme.Accent;
-        _changeAdminButton.FlatAppearance.BorderColor = Theme.Border;
-        _changeAdminButton.FlatAppearance.BorderSize = 1;
-        _changeAdminButton.Location = new Point(ClientSize.Width - 190, 11);
-        _changeAdminButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        _changeAdminButton.Click += (_, _) => ChangeAdminPassword();
-        _editable.Add(_changeAdminButton);
-
-        foreach (Button b in new[] { _editButton, _saveButton, closeButton, _changeAdminButton })
+        foreach (Button b in new[] { _editButton, _saveButton, closeButton })
         {
             AddClickFeedback(b);
         }
         bar.Controls.Add(leftButtons);
-        bar.Controls.Add(_changeAdminButton);
         Controls.Add(bar);
     }
 
@@ -518,10 +517,13 @@ public sealed class SettingsForm : Form
             _settings.CCube.Username = _ccUser.Text.Trim();
             _settings.CCube.Password = _ccPass.Text;
 
-            _settings.Plc.IpAddress = _plcIp.Text.Trim();
-            _settings.Plc.Rack = (int)_plcRack.Value;
-            _settings.Plc.Slot = (int)_plcSlot.Value;
-            _settings.Plc.DbNumber = (int)_plcDb.Value;
+            if (_canSeePlc)
+            {
+                _settings.Plc.IpAddress = _plcIp.Text.Trim();
+                _settings.Plc.Rack = (int)_plcRack.Value;
+                _settings.Plc.Slot = (int)_plcSlot.Value;
+                _settings.Plc.DbNumber = (int)_plcDb.Value;
+            }
 
             _settings.Masking.Enabled = _maskEnabled.Checked;
             _settings.Masking.MaskedMachines = _machineChecks
@@ -547,17 +549,18 @@ public sealed class SettingsForm : Form
     }
 
     // -------------------------------------------------------------------------
-    // Edit lock / unlock
+    // Edit lock / unlock & role visibility
     // -------------------------------------------------------------------------
 
-    private void BeginEdit()
+    private void ApplyRoleVisibility()
     {
-        using var prompt = new AdminPromptForm(_settings.Admin.PasswordHash);
-        if (prompt.ShowDialog(this) == DialogResult.OK)
+        foreach (Control c in _plcControls)
         {
-            SetEditable(true);
+            c.Visible = _canSeePlc;
         }
     }
+
+    private void BeginEdit() => SetEditable(true);
 
     private void SetEditable(bool editable)
     {
@@ -568,14 +571,13 @@ public sealed class SettingsForm : Form
         ApplyIntegratedToggle(_inxIntegrated, _inxUser, _inxPass, _inxUserLbl, _inxPassLbl);
         ApplyIntegratedToggle(_ccIntegrated, _ccUser, _ccPass, _ccUserLbl, _ccPassLbl);
 
-        // Show only one of Edit / Save at a time (Save appears after admin unlock,
+        // Show only one of Edit / Save at a time (Save appears after clicking Edit,
         // Edit comes back after saving).
         _saveButton.Visible = editable;
         _editButton.Visible = !editable;
-        _changeAdminButton.Visible = editable; // only offer it while editing
         _lockState.Text = editable
-            ? "✏️  Editing. Make your changes, then click Save."
-            : "🔒  Read-only. Click Edit and enter the admin password to change.";
+            ? $"✏️  Editing as {_auth.Username} ({_auth.Role}). Make your changes, then click Save."
+            : $"🔒  Signed in as {_auth.Username} ({_auth.Role}) — Read-only. Click Edit to change.";
         _lockState.ForeColor = editable ? Theme.Accent : Theme.Muted;
     }
 
@@ -593,7 +595,7 @@ public sealed class SettingsForm : Form
     }
 
     // Build a SQL connection string from the current field values (UI thread).
-    // The test buttons are harmless reads, so they need no admin password.
+    // The test buttons are harmless reads, so they need no extra prompt.
     private static string SqlConnStringsFromFields(TextBox server, TextBox db,
         CheckBox integrated, TextBox user, TextBox pass) =>
         new CCubeSettings
@@ -604,63 +606,4 @@ public sealed class SettingsForm : Form
             Username = user.Text.Trim(),
             Password = pass.Text,
         }.BuildConnectionString();
-
-    // -------------------------------------------------------------------------
-    // Change admin password
-    // -------------------------------------------------------------------------
-
-    private void ChangeAdminPassword()
-    {
-        using var dialog = new Form
-        {
-            Text = "Change admin password",
-            FormBorderStyle = FormBorderStyle.FixedDialog,
-            StartPosition = FormStartPosition.CenterParent,
-            ClientSize = new Size(400, 200),
-            BackColor = Theme.Panel,
-            ForeColor = Theme.Text,
-            Font = Theme.NormalFont,
-            MaximizeBox = false,
-            MinimizeBox = false,
-        };
-
-        var newBox = new TextBox { UseSystemPasswordChar = true, Location = new Point(18, 40), Size = new Size(364, 27), BackColor = Theme.PanelDark, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle };
-        var confirmBox = new TextBox { UseSystemPasswordChar = true, Location = new Point(18, 104), Size = new Size(364, 27), BackColor = Theme.PanelDark, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle };
-        var ok = new Button { Text = "Save", DialogResult = DialogResult.OK, Location = new Point(212, 150), Size = new Size(84, 34), BackColor = Theme.Pass, ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
-        ok.FlatAppearance.BorderSize = 0;
-        var cancel = new Button { Text = "Cancel", DialogResult = DialogResult.Cancel, Location = new Point(302, 150), Size = new Size(84, 34), BackColor = Theme.Idle, ForeColor = Theme.Text, FlatStyle = FlatStyle.Flat };
-        cancel.FlatAppearance.BorderSize = 0;
-
-        dialog.Controls.Add(MakeLabel("New password:", 18, 16, Theme.Text));
-        dialog.Controls.Add(newBox);
-        dialog.Controls.Add(MakeLabel("Confirm password:", 18, 80, Theme.Text));
-        dialog.Controls.Add(confirmBox);
-        dialog.Controls.Add(ok);
-        dialog.Controls.Add(cancel);
-        dialog.AcceptButton = ok;
-        dialog.CancelButton = cancel;
-
-        if (dialog.ShowDialog(this) != DialogResult.OK)
-        {
-            return;
-        }
-
-        if (newBox.Text.Length < 6)
-        {
-            MessageBox.Show("Password must be at least 6 characters.", "C-Cube",
-                MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-        if (newBox.Text != confirmBox.Text)
-        {
-            MessageBox.Show("The two passwords don't match.", "C-Cube",
-                MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            return;
-        }
-
-        _settings.Admin.PasswordHash = PasswordHasher.Hash(newBox.Text);
-        AppLog.Info("Admin password changed. Remember to click Save to store it.");
-        MessageBox.Show("Admin password updated.\n\nClick Save to store the change.",
-            "C-Cube", MessageBoxButtons.OK, MessageBoxIcon.Information);
-    }
 }

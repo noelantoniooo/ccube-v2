@@ -84,11 +84,15 @@ Full schema in `database/01-ccube-schema.sql` (idempotent — safe to re-run).
 ## 6. Configuration & security
 
 - Stored in `%ProgramData%\CCube\settings.json`. Sections: InExpress connection, CCube connection,
-  PLC (IP/rack/slot/DB number), Station id, Demo, Admin password hash.
-- DB passwords stored **DPAPI-encrypted** (`enc:` prefix), tied to this machine.
-- Admin password stored only as a **PBKDF2 hash** (never recoverable).
-- Settings screen is **read-only**; **Edit** requires the admin password. **Test connection** buttons
-  need no password (harmless reads).
+  PLC (IP/rack/slot/DB number), Station id, theme, machine # masking, and **AccountGroups**.
+- DB passwords (and local dev test-user passwords) stored **DPAPI-encrypted** (`enc:` prefix),
+  tied to this machine.
+- Configuration access is gated by **Active Directory login**: the user's AD groups are mapped to
+  the `Admin` / `Supervisor` / `Default` lists in `settings.json` (highest privilege wins). Admin
+  sees every section; Supervisor and Default do not see the PLC section. Users in no listed group
+  are denied. There is no separate admin password.
+- Settings screen is **read-only**; **Edit** unlocks the fields without another password prompt.
+  **Test connection** buttons only read, so they work immediately.
 
 ## 7. Health checks
 
