@@ -535,6 +535,15 @@ public sealed class SettingsForm : Form
             SettingsStore.Save(_settings);
             SavedChanges = true;
 
+            // AUDIT: record who modified Configuration and which sections (investigation purposes).
+            // We do not log old/new values, only that the user saved these sections.
+            var savedSections = new List<string> { "General", "InExpress", "CCube", "Machine # masking" };
+            if (_canSeePlc)
+            {
+                savedSections.Insert(2, "PLC");
+            }
+            AppLog.Info($"AUDIT: User '{_auth.Username}' ({_auth.Role}) saved Configuration settings ({string.Join(", ", savedSections)}).");
+
             MessageBox.Show("Settings saved.\n\nRestart C-Cube for the changes to take effect.",
                 "C-Cube", MessageBoxButtons.OK, MessageBoxIcon.Information);
 

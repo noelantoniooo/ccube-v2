@@ -5,9 +5,9 @@
 // connections, the PLC address and the station id - the values that differ per
 // machine.
 //
-// DB passwords are held in memory while the app runs but stored ENCRYPTED on disk
-// (CredentialProtector). The admin password is stored only as a one-way hash
-// (PasswordHasher).
+// DB passwords (and any local dev test-user passwords) are held in memory while
+// the app runs but stored ENCRYPTED on disk (CredentialProtector). Configuration
+// access is gated by Active Directory login + AccountGroups role mapping.
 // -----------------------------------------------------------------------------
 
 using System.Text.Json.Serialization;
@@ -29,7 +29,7 @@ public sealed class AppSettings
     public InExpressSettings InExpress { get; set; } = new();
     public CCubeSettings CCube { get; set; } = new();
     public PlcSettings Plc { get; set; } = new();
-    public AdminSettings Admin { get; set; } = new();
+    public AccountGroupSettings AccountGroups { get; set; } = new();
     public MaskingSettings Masking { get; set; } = new();
 }
 
@@ -105,11 +105,35 @@ public sealed class PlcSettings
     public int DbNumber { get; set; } = 100; // the shared data block number
 }
 
-/// <summary>The single admin password that unlocks editing the settings.</summary>
-public sealed class AdminSettings
+/// <summary>
+/// Active Directory account-group mapping for Configuration access.
+/// Users sign in with AD credentials when opening Configuration; their AD groups
+/// are matched against Admin, Supervisor, and Default (highest privilege wins).
+/// Only Admin sees the PLC configuration section.
+/// </summary>
+public sealed class AccountGroupSettings
 {
-    // A PBKDF2 hash, never the password itself. Empty until first set.
-    public string PasswordHash { get; set; } = "";
+    // Optional AD domain (e.g. "PMFTC"). Leave blank to use the domain this PC
+    // is joined to.
+    public string Domain { get; set; } = "";
+
+    // Prefilled placeholder group names — replace with the real PMFTC Active
+    // Directory group names in settings.json.
+    public List<string> Admin { get; set; } = new() { "PMFTC_CCube_Admin", "acct_group1" };
+    public List<string> Supervisor { get; set; } = new() { "PMFTC_CCube_Supervisor", "acct_group2" };
+    public List<string> Default { get; set; } = new() { "PMFTC_CCube_Default", "acct_group3" };
+
+    // Optional test users used ONLY when this PC is not joined to an AD domain
+    // (for local dev/testing without plant AD). Ignored on domain-joined PCs.
+    public List<DevTestUser> DevTestUsers { get; set; } = new();
+}
+
+/// <summary>Local-only fallback user for testing on non-domain-joined PCs.</summary>
+public sealed class DevTestUser
+{
+    public string Username { get; set; } = "";
+    public string Password { get; set; } = ""; // DPAPI-encrypted ("enc:...") on save
+    public List<string> Groups { get; set; } = new();
 }
 
 // Small helper so both DB settings build their connection string the same way.

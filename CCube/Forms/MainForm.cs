@@ -654,6 +654,9 @@ public partial class MainForm : Form
                 return;
             }
 
+            // AUDIT: record who signed in to Configuration (investigation purposes).
+            AppLog.Info($"AUDIT: User '{auth.Username}' ({auth.Role}) signed in to Configuration.");
+
             using var form = new SettingsForm(latest, auth);
             form.ShowDialog(this);
 
