@@ -15,13 +15,13 @@ This is a C# rebuild of the original VB.NET app (`C:\Users\Asus\Projects\CCubev1
 
 ## Golden rules (do not break these)
 
-1. **Fail-safe: silence is never a PASS.** A case passes *only* on an explicit "valid" from
+1. **Fail-safe: silence is never a PASS.** A case passes _only_ on an explicit "valid" from
    InExpress. Every timeout, error, missing answer, or unknown state becomes a **REJECT** with a
    named reason code. When in doubt, reject.
 2. **Keep it simple and commented.** The owner is not a C# developer. Prefer plain, readable code
    with "what/why" header comments over clever abstractions. No MVVM, no unnecessary layers.
 3. **Never block the conveyor.** The verdict must reach the PLC fast. History/DB logging happens
-   *after* the verdict is sent and must never delay it.
+   _after_ the verdict is sent and must never delay it.
 4. **Never trust input.** All SQL uses parameters (never string concatenation). Barcodes are
    validated for plausibility before use.
 5. **Secrets are never plain text.** DB passwords (and any local dev test-user passwords)
@@ -34,7 +34,7 @@ This is a C# rebuild of the original VB.NET app (`C:\Users\Asus\Projects\CCubev1
 - Config in **`%ProgramData%\CCube\settings.json`** (secrets DPAPI-encrypted; encrypted DB
   passwords only decrypt on the PC that saved them).
 - **Manual Scan** is a button on the run screen that opens a panel where the operator
-  types/scans a barcode by hand; it runs the *exact same* validate → display → save path
+  types/scans a barcode by hand; it runs the _exact same_ validate → display → save path
   as a PLC case (through `ScanEngine.ManualCheck` → the same `Report()`), only it writes
   nothing back to the PLC.
 - There is **no Demo mode** in the current build: `MainForm` always creates `S7PlcLink`.
@@ -46,29 +46,30 @@ This is a C# rebuild of the original VB.NET app (`C:\Users\Asus\Projects\CCubev1
   stop button) and shows a **Product Information** card (labels for the last/current scan),
   a full-width **Case Logs** table, **Event Logs**, and a PLC/InExpress/Scanner **health
   strip** (green only when confirmed good, red otherwise). The **Manual Scan** bar toggles
-  in at the *top* of the Case Logs area (not the window bottom, where a maximized window's
-  taskbar hides it). The ML+ Solutions logo (`CCube/Assets/ml-logo.png`) sits top-left.
+  in at the _top_ of the Case Logs area (not the window bottom, where a maximized window's
+  taskbar hides it). The PMFTC Solutions logo (`CCube/Assets/pmftc-logo.png`) sits top-left.
   Case Logs has 9 columns: Id (from InExpress), Station, Barcode, Case Packer # (parsed
   from the barcode), Product Description + FA Code (from InExpress), Production Date/Time
   (parsed from the barcode), Validation Result (Good/Reject), Scanned Date/Time.
 
 ## Where things live (single project, `CCube/`)
 
-| Folder | What's in it |
-|---|---|
-| `Program.cs` | App start-up: single-instance guard, opens `MainForm`. |
-| `Forms/` | The screens: `MainForm` (operator run screen), `SettingsForm`, `LoginPromptForm`, `Theme`. |
-| `Plc/` | The PLC contract + link. `Db100Layout`/`Db100Frame`/`S7Data` = the byte format; `IPlcLink` with `S7PlcLink` (real S7-1200 link); `ResultCode` (verdict reasons). |
-| `Core/` | The logic: `ScanEngine` (the loop), `Validation`, `HealthMonitor`, `Settings*`, `AuthService`, `CredentialProtector`, `ConnectionTester`, `AppLog`. |
-| `Data/` | SQL seams: `IValidator`+`InExpressValidator` (the validate SP call → `CaseResult`), `IHistorySink` with `SqlHistoryRepository` (INSERT ScanHistory), `CsvHistoryRepository` (daily CSV backup) and `CompositeHistorySink` (writes to both at once). |
-| `Models/` | Small data holders like `ScanRecord`. |
-| `database/` | `01-ccube-schema.sql` (creates/drops `dbo.ScanHistory`; run only on a new/empty DB) and `02-inexpress-validate.sql` (dummy `InExpress2` proc for local testing). |
-| `scripts/` | `build.ps1`, `start.ps1`, `publish.ps1`, `watch-log.ps1`, `clear-history.ps1`. |
-| `docs/` | `DESIGN.md` (living spec), `CODE-TOUR.md` (file-by-file guide), `CONFIGURATION.md`, `HOW-TO-BUILD-RUN-DEBUG.md`, `QUICK-START.txt` (client set-up guide, shipped as README-FIRST.txt in every publish), `inexpress/` (the PMI contract + reference SQL), and the Project Overview `.docx` hand-outs. |
+| Folder       | What's in it                                                                                                                                                                                                                                                                                         |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Program.cs` | App start-up: single-instance guard, opens `MainForm`.                                                                                                                                                                                                                                               |
+| `Forms/`     | The screens: `MainForm` (operator run screen), `SettingsForm`, `LoginPromptForm`, `Theme`.                                                                                                                                                                                                           |
+| `Plc/`       | The PLC contract + link. `Db100Layout`/`Db100Frame`/`S7Data` = the byte format; `IPlcLink` with `S7PlcLink` (real S7-1200 link); `ResultCode` (verdict reasons).                                                                                                                                     |
+| `Core/`      | The logic: `ScanEngine` (the loop), `Validation`, `HealthMonitor`, `Settings*`, `AuthService`, `CredentialProtector`, `ConnectionTester`, `AppLog`.                                                                                                                                                  |
+| `Data/`      | SQL seams: `IValidator`+`InExpressValidator` (the validate SP call → `CaseResult`), `IHistorySink` with `SqlHistoryRepository` (INSERT ScanHistory), `CsvHistoryRepository` (daily CSV backup) and `CompositeHistorySink` (writes to both at once).                                                  |
+| `Models/`    | Small data holders like `ScanRecord`.                                                                                                                                                                                                                                                                |
+| `database/`  | `01-ccube-schema.sql` (creates/drops `dbo.ScanHistory`; run only on a new/empty DB) and `02-inexpress-validate.sql` (dummy `InExpress2` proc for local testing).                                                                                                                                     |
+| `scripts/`   | `build.ps1`, `start.ps1`, `publish.ps1`, `watch-log.ps1`, `clear-history.ps1`.                                                                                                                                                                                                                       |
+| `docs/`      | `DESIGN.md` (living spec), `CODE-TOUR.md` (file-by-file guide), `CONFIGURATION.md`, `HOW-TO-BUILD-RUN-DEBUG.md`, `QUICK-START.txt` (client set-up guide, shipped as README-FIRST.txt in every publish), `inexpress/` (the PMI contract + reference SQL), and the Project Overview `.docx` hand-outs. |
 
 ## The scan loop (the heart of the app)
 
 `Core/ScanEngine` polls the PLC ~every 200 ms:
+
 1. Read the whole PLC data block once (a consistent snapshot).
 2. New case? (the PLC's `SeqNo` changed **and** its heartbeat is alive).
 3. Scanner no-read or implausible barcode → REJECT immediately (no DB call).
@@ -91,7 +92,7 @@ the PLC fail-safe-rejects if the PC dies.
 under `Masking`). The roster of machines shown is `Masking.AllMachines`, a plain array that lives
 ONLY in `settings.json` (the code keeps no built-in list) — add/remove numbers there and restart;
 the grid just loops over whatever the file provides. `MaskedMachines` is the ticked subset. When a scanned case's **Case Packer # (machine)** is ticked, the
-case is still validated, saved to CCube + CSV, and shown with its **real** result — the *only*
+case is still validated, saved to CCube + CSV, and shown with its **real** result — the _only_
 change is the signal sent back to the PLC in step 5 is forced to **GOOD**, so the case is
 physically kept (never ejected) whatever InExpress said. This is a deliberate operator override,
 so it doesn't violate the fail-safe rule (it's an explicit config, not silence). It's checked in

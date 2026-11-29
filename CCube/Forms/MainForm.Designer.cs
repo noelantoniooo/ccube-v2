@@ -131,17 +131,17 @@ partial class MainForm
         // --- Header ---
         pnlHeader.Dock = DockStyle.Fill;
         pnlHeader.BackColor = Theme.HeaderGreen;
-        // ML+ Solutions logo, top-left, before the app name (image loaded in code).
+        // PMFTC logo, top-left, before the app name (image loaded in code).
         pbLogo.Location = new Point(16, 8);
         pbLogo.Size = new Size(54, 54);
         pbLogo.SizeMode = PictureBoxSizeMode.Zoom;
-        pbLogo.BackColor = Color.Transparent;
-        lblBrand.Text = "C-CUBE";
+        pbLogo.BackColor = Color.White;
+        lblBrand.Text = "PMFTC";
         lblBrand.Font = Theme.BrandFont;
         lblBrand.ForeColor = Color.White;
         lblBrand.AutoSize = true;
         lblBrand.Location = new Point(82, 11);
-        lblBrandSub.Text = "Central Case Checker  ·  PMFTC";
+        lblBrandSub.Text = "Central CBL Checker (CCube)";
         lblBrandSub.Font = Theme.BrandSubFont;
         lblBrandSub.ForeColor = Theme.HeaderText;
         lblBrandSub.AutoSize = true;

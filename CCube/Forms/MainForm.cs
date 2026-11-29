@@ -274,14 +274,15 @@ public partial class MainForm : Form
     // Header logo
     // -------------------------------------------------------------------------
 
-    // Load the ML+ Solutions logo shipped next to the .exe (Assets\ml-logo.png).
+    // Load the
+    // PMFTC logo shipped next to the .exe (Assets\pmftc-logo.png).
     // Loaded via a byte copy so the file isn't left locked; missing/bad file just
     // leaves the header without a logo (never crashes the screen).
     private void LoadLogo()
     {
         try
         {
-            string path = Path.Combine(AppContext.BaseDirectory, "Assets", "ml-logo.png");
+            string path = Path.Combine(AppContext.BaseDirectory, "Assets", "pmftc-logo.png");
             if (File.Exists(path))
             {
                 byte[] bytes = File.ReadAllBytes(path);
