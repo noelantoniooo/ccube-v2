@@ -48,8 +48,8 @@ public partial class MainForm : Form
 
         LoadLogo();
 
-        // Use the same ML+ logo as the app's taskbar / window icon so the banner
-        // and the taskbar icon match.
+        // Use the ML+ logo as the app's taskbar / window icon (the header banner
+        // uses the PMFTC logo; only the banner changed).
         try
         {
             string iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "ml-logo.ico");
@@ -274,15 +274,19 @@ public partial class MainForm : Form
     // Header logo
     // -------------------------------------------------------------------------
 
-    // Load the
-    // PMFTC logo shipped next to the .exe (Assets\pmftc-logo.png).
-    // Loaded via a byte copy so the file isn't left locked; missing/bad file just
-    // leaves the header without a logo (never crashes the screen).
+    // Load the PMFTC logo shipped next to the .exe (Assets\pmftc-logo.png), falling
+    // back to the older ML+ logo. Loaded via a byte copy so the file isn't left
+    // locked; a missing/bad file just leaves the header without a logo (never
+    // crashes the screen).
     private void LoadLogo()
     {
         try
         {
             string path = Path.Combine(AppContext.BaseDirectory, "Assets", "pmftc-logo.png");
+            if (!File.Exists(path))
+            {
+                path = Path.Combine(AppContext.BaseDirectory, "Assets", "ml-logo.png");
+            }
             if (File.Exists(path))
             {
                 byte[] bytes = File.ReadAllBytes(path);
