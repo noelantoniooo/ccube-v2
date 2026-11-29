@@ -136,7 +136,7 @@ partial class MainForm
         pbLogo.Size = new Size(54, 54);
         pbLogo.SizeMode = PictureBoxSizeMode.Zoom;
         pbLogo.BackColor = Color.White;
-        lblBrand.Text = "PMFTC";
+        lblBrand.Text = "FINISHED GOOD HANDLING SYSTEM";
         lblBrand.Font = Theme.BrandFont;
         lblBrand.ForeColor = Color.White;
         lblBrand.AutoSize = true;
