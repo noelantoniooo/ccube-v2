@@ -1,16 +1,16 @@
 // SettingsForm.cs
 // -----------------------------------------------------------------------------
-// The Configuration screen. It shows settings allowed for the signed-in user's
-// role (resolved via AD AccountGroups) and lets them edit without a second
-// password prompt:
-//   * Admin               - sees and can edit everything (including PLC).
-//   * Supervisor/Default  - sees and can edit General, DBs, and Machine # masking
-//                           (PLC configuration section is hidden).
+// The Configuration screen. It shows every section to every signed-in role
+// (resolved via AD AccountGroups); the role only decides what may be edited:
+//   * Admin      - can edit everything (databases, PLC, machine rejection).
+//   * Supervisor - can edit only the "Reject cases from machines" list.
+//   * Operator   - view only (no edit).
+// Signing in to Configuration is the gate, so there is no second password prompt.
 //
 // Two states:
 //   * READ-ONLY (default on open) - view and run "Test connection" checks.
-//   * EDITING (after clicking "Edit") - fields unlock; "Save" writes them
-//     (encrypting sensitive passwords) and offers a restart.
+//   * EDITING (after clicking "Edit") - the role's fields unlock; "Save" writes
+//     them (encrypting sensitive passwords) and offers a restart.
 // -----------------------------------------------------------------------------
 
 using CCube.Core;
@@ -21,15 +21,22 @@ public sealed class SettingsForm : Form
 {
     private readonly AppSettings _settings;
     private readonly AuthResult _auth;
-    private readonly bool _canSeePlc;
+
+    // What this role may edit. Everyone can VIEW every section; only Admin can
+    // change the database/PLC fields, and Admin + Supervisor can change the
+    // machine rejection list. Operator is view-only.
+    private readonly bool _canEditAll;
+    private readonly bool _canEditMasking;
 
     // True if the user saved changes (so the caller can offer to restart).
     public bool SavedChanges { get; private set; }
 
-    // Every control the user may edit - toggled together by SetEditable().
-    private readonly List<Control> _editable = new();
-    // Controls belonging to the PLC section (hidden for non-Admin roles).
-    private readonly List<Control> _plcControls = new();
+    // Controls the user may edit, split by permission:
+    //   _adminFields - General / InExpress / C-Cube / PLC (Admin only).
+    //   _maskFields  - "Reject cases from machines" master + machine grid
+    //                  (Admin and Supervisor).
+    private readonly List<Control> _adminFields = new();
+    private readonly List<Control> _maskFields = new();
 
     // General
     private TextBox _station = null!;
@@ -48,7 +55,7 @@ public sealed class SettingsForm : Form
     private TextBox _plcIp = null!;
     private NumericUpDown _plcRack = null!, _plcSlot = null!, _plcDb = null!;
     private Label _plcResult = null!;
-    // Machine # masking
+    // Reject cases from machines
     private CheckBox _maskEnabled = null!;
     private Panel _maskPanel = null!;
     private readonly Dictionary<int, CheckBox> _machineChecks = new();
@@ -60,11 +67,11 @@ public sealed class SettingsForm : Form
     {
         _settings = settings;
         _auth = auth;
-        _canSeePlc = auth.Role == UserRole.Admin;
+        _canEditAll = auth.Role == UserRole.Admin;
+        _canEditMasking = auth.Role is UserRole.Admin or UserRole.Supervisor;
 
         BuildUi();
         LoadFromSettings();
-        ApplyRoleVisibility();
         SetEditable(false); // always start read-only; Edit unlocks directly
 
         // Re-flow once the form is actually shown - before that, Control.Visible
@@ -188,8 +195,7 @@ public sealed class SettingsForm : Form
         _ccIntegrated.CheckedChanged += (_, _) =>
             ApplyIntegratedToggle(_ccIntegrated, _ccUser, _ccPass, _ccUserLbl, _ccPassLbl);
 
-        // --- PLC (visible only to Admin) ---
-        int plcStart = _rows.Count;
+        // --- PLC (every role can view; only Admin can edit) ---
         y = Section("PLC (Siemens S7-1200)", y);
         _plcIp = AddText("IP address", ref y);
         _plcRack = AddNumber("Rack", ref y, 0, 7);
@@ -202,19 +208,12 @@ public sealed class SettingsForm : Form
             string ip = _plcIp.Text.Trim();
             await RunTest(btnTestPlc, _plcResult, () => ConnectionTester.TestPlc(ip));
         };
-        for (int i = plcStart; i < _rows.Count; i++)
-        {
-            foreach ((Control c, _) in _rows[i].Items)
-            {
-                _plcControls.Add(c);
-            }
-        }
 
-        // --- Machine # masking ---
-        y = Section("Machine # masking", y);
-        _maskEnabled = AddCheck("Enable masking", ref y);
+        // --- Machine rejection ---
+        y = Section("Machine rejection", y);
+        _maskEnabled = AddCheck("Reject cases from machines", ref y, _maskFields);
         y = AddMachineGrid(ref y);
-        // The machine grid only shows when masking is enabled.
+        // The machine grid only shows when the feature is enabled.
         _maskEnabled.CheckedChanged += (_, _) =>
         {
             _maskPanel.Visible = _maskEnabled.Checked;
@@ -295,7 +294,7 @@ public sealed class SettingsForm : Form
             UseSystemPasswordChar = password,
         };
         _body.Controls.Add(box);
-        _editable.Add(box);
+        _adminFields.Add(box);
         RegisterRow(y, 36, lbl, box);
         y += 36;
         return (lbl, box);
@@ -328,7 +327,7 @@ public sealed class SettingsForm : Form
                 AutoSize = false,
             };
             _machineChecks[machine] = box;
-            _editable.Add(box);
+            _maskFields.Add(box);
             _maskPanel.Controls.Add(box);
             idx++;
         }
@@ -337,7 +336,7 @@ public sealed class SettingsForm : Form
         return y + _maskPanel.Height + 12;
     }
 
-    private CheckBox AddCheck(string label, ref int y)
+    private CheckBox AddCheck(string label, ref int y, List<Control>? target = null)
     {
         var box = new CheckBox
         {
@@ -347,7 +346,7 @@ public sealed class SettingsForm : Form
             ForeColor = Theme.Text,
         };
         _body.Controls.Add(box);
-        _editable.Add(box);
+        (target ?? _adminFields).Add(box);
         RegisterRow(y, 34, box);
         y += 34;
         return box;
@@ -368,7 +367,7 @@ public sealed class SettingsForm : Form
             BorderStyle = BorderStyle.FixedSingle,
         };
         _body.Controls.Add(box);
-        _editable.Add(box);
+        _adminFields.Add(box);
         RegisterRow(y, 36, lbl, box);
         y += 36;
         return box;
@@ -492,7 +491,9 @@ public sealed class SettingsForm : Form
         _maskEnabled.Checked = _settings.Masking.Enabled;
         foreach ((int machine, CheckBox box) in _machineChecks)
         {
-            box.Checked = _settings.Masking.MaskedMachines.Contains(machine);
+            // Ticked = reject normally. A machine in MaskedMachines is EXEMPT
+            // (bypassed to GOOD), so it shows UNticked.
+            box.Checked = !_settings.Masking.MaskedMachines.Contains(machine);
         }
         _maskPanel.Visible = _maskEnabled.Checked;
     }
@@ -501,46 +502,57 @@ public sealed class SettingsForm : Form
     {
         try
         {
-            _settings.StationId = _station.Text.Trim();
-
-            _settings.InExpress.Server = _inxServer.Text.Trim();
-            _settings.InExpress.Database = _inxDb.Text.Trim();
-            _settings.InExpress.IntegratedSecurity = _inxIntegrated.Checked;
-            _settings.InExpress.Username = _inxUser.Text.Trim();
-            _settings.InExpress.Password = _inxPass.Text;
-            _settings.InExpress.ProcName = _inxProc.Text.Trim();
-            _settings.InExpress.TimeoutSeconds = (int)_inxTimeout.Value;
-
-            _settings.CCube.Server = _ccServer.Text.Trim();
-            _settings.CCube.Database = _ccDb.Text.Trim();
-            _settings.CCube.IntegratedSecurity = _ccIntegrated.Checked;
-            _settings.CCube.Username = _ccUser.Text.Trim();
-            _settings.CCube.Password = _ccPass.Text;
-
-            if (_canSeePlc)
+            // Only write the sections this role is allowed to change. The other
+            // fields are disabled (and still hold the loaded values), so skipping
+            // them makes the permission rule explicit.
+            if (_canEditAll)
             {
+                _settings.StationId = _station.Text.Trim();
+
+                _settings.InExpress.Server = _inxServer.Text.Trim();
+                _settings.InExpress.Database = _inxDb.Text.Trim();
+                _settings.InExpress.IntegratedSecurity = _inxIntegrated.Checked;
+                _settings.InExpress.Username = _inxUser.Text.Trim();
+                _settings.InExpress.Password = _inxPass.Text;
+                _settings.InExpress.ProcName = _inxProc.Text.Trim();
+                _settings.InExpress.TimeoutSeconds = (int)_inxTimeout.Value;
+
+                _settings.CCube.Server = _ccServer.Text.Trim();
+                _settings.CCube.Database = _ccDb.Text.Trim();
+                _settings.CCube.IntegratedSecurity = _ccIntegrated.Checked;
+                _settings.CCube.Username = _ccUser.Text.Trim();
+                _settings.CCube.Password = _ccPass.Text;
+
                 _settings.Plc.IpAddress = _plcIp.Text.Trim();
                 _settings.Plc.Rack = (int)_plcRack.Value;
                 _settings.Plc.Slot = (int)_plcSlot.Value;
                 _settings.Plc.DbNumber = (int)_plcDb.Value;
             }
 
-            _settings.Masking.Enabled = _maskEnabled.Checked;
-            _settings.Masking.MaskedMachines = _machineChecks
-                .Where(kv => kv.Value.Checked)
-                .Select(kv => kv.Key)
-                .OrderBy(m => m)
-                .ToList();
+            if (_canEditMasking)
+            {
+                _settings.Masking.Enabled = _maskEnabled.Checked;
+                // UNticked machines are the exempt/bypassed ones (forced GOOD).
+                _settings.Masking.MaskedMachines = _machineChecks
+                    .Where(kv => !kv.Value.Checked)
+                    .Select(kv => kv.Key)
+                    .OrderBy(m => m)
+                    .ToList();
+            }
 
             SettingsStore.Save(_settings);
             SavedChanges = true;
 
             // AUDIT: record who modified Configuration and which sections (investigation purposes).
-            // We do not log old/new values, only that the user saved these sections.
-            var savedSections = new List<string> { "General", "InExpress", "CCube", "Machine # masking" };
-            if (_canSeePlc)
+            // We do not log old/new values, only who saved what.
+            var savedSections = new List<string>();
+            if (_canEditAll)
             {
-                savedSections.Insert(2, "PLC");
+                savedSections.AddRange(new[] { "General", "InExpress", "CCube", "PLC" });
+            }
+            if (_canEditMasking)
+            {
+                savedSections.Add("Reject cases from machines");
             }
             AppLog.Info($"AUDIT: User '{_auth.Username}' ({_auth.Role}) saved Configuration settings ({string.Join(", ", savedSections)}).");
 
@@ -558,35 +570,41 @@ public sealed class SettingsForm : Form
     }
 
     // -------------------------------------------------------------------------
-    // Edit lock / unlock & role visibility
+    // Edit lock / unlock
     // -------------------------------------------------------------------------
-
-    private void ApplyRoleVisibility()
-    {
-        foreach (Control c in _plcControls)
-        {
-            c.Visible = _canSeePlc;
-        }
-    }
 
     private void BeginEdit() => SetEditable(true);
 
     private void SetEditable(bool editable)
     {
-        foreach (Control control in _editable)
+        // Admin unlocks every field; Supervisor unlocks only the machine list;
+        // Operator has nothing to unlock.
+        foreach (Control control in _adminFields)
         {
-            control.Enabled = editable;
+            control.Enabled = editable && _canEditAll;
+        }
+        foreach (Control control in _maskFields)
+        {
+            control.Enabled = editable && _canEditMasking;
         }
         ApplyIntegratedToggle(_inxIntegrated, _inxUser, _inxPass, _inxUserLbl, _inxPassLbl);
         ApplyIntegratedToggle(_ccIntegrated, _ccUser, _ccPass, _ccUserLbl, _ccPassLbl);
 
-        // Show only one of Edit / Save at a time (Save appears after clicking Edit,
-        // Edit comes back after saving).
-        _saveButton.Visible = editable;
-        _editButton.Visible = !editable;
+        bool canEdit = _canEditAll || _canEditMasking;
+
+        // Show only one of Edit / Save at a time, and hide both for a view-only
+        // role (Operator) so there is no dead button.
+        _saveButton.Visible = editable && canEdit;
+        _editButton.Visible = !editable && canEdit;
+
         _lockState.Text = editable
-            ? $"✏️  Editing as {_auth.Username} ({_auth.Role}). Make your changes, then click Save."
-            : $"🔒  Signed in as {_auth.Username} ({_auth.Role}) — Read-only. Click Edit to change.";
+            ? $"✏️  Editing as {_auth.Username} ({_auth.Role}). " +
+              (_canEditAll
+                  ? "Make your changes, then click Save."
+                  : "You can change the machine rejection list. Click Save when done.")
+            : canEdit
+                ? $"🔒  Signed in as {_auth.Username} ({_auth.Role}) — Read-only. Click Edit to change."
+                : $"🔒  Signed in as {_auth.Username} ({_auth.Role}) — Read-only.";
         _lockState.ForeColor = editable ? Theme.Accent : Theme.Muted;
     }
 

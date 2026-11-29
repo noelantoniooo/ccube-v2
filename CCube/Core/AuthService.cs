@@ -2,10 +2,10 @@
 // -----------------------------------------------------------------------------
 // Authenticates a user against Active Directory (or local dev test users when
 // running on a non-domain-joined PC) and maps their account groups against the
-// Admin / Supervisor / Default lists in settings.json.
+// Admin / Supervisor / Operator lists in settings.json.
 //
 // Highest privilege wins if a user belongs to groups in multiple categories:
-//     Admin  >  Supervisor  >  Default
+//     Admin  >  Supervisor  >  Operator
 //
 // Fail-safe: if credentials fail, AD is unreachable on a domain PC, or the user
 // belongs to none of the configured groups, access is denied.
@@ -20,7 +20,7 @@ public enum UserRole
 {
     Admin,
     Supervisor,
-    Default,
+    Operator,
 }
 
 public sealed record AuthResult(
@@ -101,7 +101,7 @@ public static class AuthService
     }
 
     /// <summary>
-    /// Map a set of group names onto Admin / Supervisor / Default (highest wins).
+    /// Map a set of group names onto Admin / Supervisor / Operator (highest wins).
     /// </summary>
     public static (UserRole? role, List<string> matchedGroups) ResolveRole(
         IEnumerable<string> userGroups, AccountGroupSettings config)
@@ -130,10 +130,10 @@ public static class AuthService
             return (UserRole.Supervisor, supMatches);
         }
 
-        List<string> defMatches = FindMatches(userSet, strippedUserSet, config.Default);
-        if (defMatches.Count > 0)
+        List<string> opMatches = FindMatches(userSet, strippedUserSet, config.Operator);
+        if (opMatches.Count > 0)
         {
-            return (UserRole.Default, defMatches);
+            return (UserRole.Operator, opMatches);
         }
 
         return (null, new List<string>());
@@ -195,9 +195,9 @@ public static class AuthService
         (UserRole? role, List<string> matched) = ResolveRole(groups, config);
         if (role is null)
         {
-            AppLog.Warn($"Login denied for '{rawUsername}': none of {groups.Count} group(s) matched Admin/Supervisor/Default.");
+            AppLog.Warn($"Login denied for '{rawUsername}': none of {groups.Count} group(s) matched Admin/Supervisor/Operator.");
             return Fail(rawUsername,
-                "Access denied. Your account does not belong to any configured group (Admin, Supervisor, or Default).");
+                "Access denied. Your account does not belong to any configured group (Admin, Supervisor, or Operator).");
         }
 
         string displayUser = string.IsNullOrWhiteSpace(user.SamAccountName) ? rawUsername : user.SamAccountName;
@@ -230,9 +230,9 @@ public static class AuthService
         (UserRole? role, List<string> matched) = ResolveRole(match.Groups ?? new List<string>(), config);
         if (role is null)
         {
-            AppLog.Warn($"Dev test-user '{rawUsername}' has no matching Admin/Supervisor/Default group.");
+            AppLog.Warn($"Dev test-user '{rawUsername}' has no matching Admin/Supervisor/Operator group.");
             return Fail(rawUsername,
-                "Access denied. Your account does not belong to any configured group (Admin, Supervisor, or Default).");
+                "Access denied. Your account does not belong to any configured group (Admin, Supervisor, or Operator).");
         }
 
         AppLog.Warn($"User '{match.Username}' signed in as {role} via DevTestUsers fallback (non-domain PC; matched: {string.Join(", ", matched)}).");

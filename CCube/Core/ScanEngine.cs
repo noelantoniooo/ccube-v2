@@ -175,14 +175,15 @@ public sealed class ScanEngine : IDisposable
         (ResultCode code, CaseResult? info, int inExpressMs) =
             DecideVerdict(barcode, inputs.ScannerNoRead, $"seq {inputs.SeqNo}");
 
-        // Machine # masking: if this case's machine is masked, force the PLC signal
-        // to GOOD so the case is physically kept, whatever the real result was. Only
-        // the PLC signal changes - history/display below still record the real result.
-        bool masked = IsMachineMasked(barcode);
-        ResultCode plcCode = masked ? ResultCode.Ok : code;
-        if (masked && !code.IsPass())
+        // Reject cases from machines: if this case's machine was UNTICKED in
+        // Configuration, its cases are exempt from rejection, so force the PLC
+        // signal to GOOD and keep the case whatever the real result was. Only the
+        // PLC signal changes - history/display below still record the real result.
+        bool bypassed = IsMachineBypassed(barcode);
+        ResultCode plcCode = bypassed ? ResultCode.Ok : code;
+        if (bypassed && !code.IsPass())
         {
-            AppLog.Info($"Case seq {inputs.SeqNo}: machine # masked -> PLC told GOOD "
+            AppLog.Info($"Case seq {inputs.SeqNo}: machine exempt from rejection -> PLC told GOOD "
                 + $"(actual result {code}). Logged as-is.");
         }
 
@@ -218,12 +219,12 @@ public sealed class ScanEngine : IDisposable
         Report(barcode, code, info, inExpressMs, startedAt, "Manual check");
     }
 
-    // ---- Machine # masking ---------------------------------------------------
+    // ---- Reject cases from machines ------------------------------------------
 
     // True if this case's machine (case-packer number, parsed from the barcode) is
-    // one the operator ticked to mask. A no-read/short barcode has no machine # to
-    // read, so it's never masked (handled as usual).
-    private bool IsMachineMasked(string barcode)
+    // EXEMPT from rejection (unticked in Configuration). A no-read/short barcode
+    // has no machine # to read, so it is never exempt (handled as usual).
+    private bool IsMachineBypassed(string barcode)
     {
         if (!_masking.Enabled || _masking.MaskedMachines.Count == 0)
         {

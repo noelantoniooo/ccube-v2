@@ -84,15 +84,16 @@ Full schema in `database/01-ccube-schema.sql` (idempotent — safe to re-run).
 ## 6. Configuration & security
 
 - Stored in `%ProgramData%\CCube\settings.json`. Sections: InExpress connection, CCube connection,
-  PLC (IP/rack/slot/DB number), Station id, theme, machine # masking, and **AccountGroups**.
+  PLC (IP/rack/slot/DB number), Station id, theme, reject cases from machines, and **AccountGroups**.
 - DB passwords (and local dev test-user passwords) stored **DPAPI-encrypted** (`enc:` prefix),
   tied to this machine.
 - Configuration access is gated by **Active Directory login**: the user's AD groups are mapped to
-  the `Admin` / `Supervisor` / `Default` lists in `settings.json` (highest privilege wins). Admin
-  sees every section; Supervisor and Default do not see the PLC section. Users in no listed group
-  are denied. There is no separate admin password.
-- Settings screen is **read-only**; **Edit** unlocks the fields without another password prompt.
-  **Test connection** buttons only read, so they work immediately.
+  the `Admin` / `Supervisor` / `Operator` lists in `settings.json` (highest privilege wins). Every
+  role can VIEW all sections; Admin can edit everything, Supervisor can edit only the machine
+  rejection list, and Operator is view-only. Users in no listed group are denied. There is no
+  separate admin password.
+- Settings screen is **read-only** until **Edit** unlocks the fields the role may change; there is
+  no second password prompt. **Test connection** buttons only read, so they work immediately.
 
 ## 7. Health checks
 

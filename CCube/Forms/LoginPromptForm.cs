@@ -2,7 +2,7 @@
 // -----------------------------------------------------------------------------
 // Prompts the user for Active Directory credentials when they click
 // Configuration on the run screen. Authenticates off the UI thread via
-// AuthService and resolves their role (Admin / Supervisor / Default) from
+// AuthService and resolves their role (Admin / Supervisor / Operator) from
 // settings.json's AccountGroups before opening SettingsForm.
 // -----------------------------------------------------------------------------
 

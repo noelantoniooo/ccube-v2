@@ -9,8 +9,8 @@ in code. You never rebuild to deploy — you just fill in the connections.
 
 - DB passwords (and any local dev test-user passwords) are **encrypted** (you'll see
   `enc:...`), tied to that PC.
-- **AccountGroups** in the same file decides *who* may open Configuration and *which
-  sections they see* (see below).
+- **AccountGroups** in the same file decides *who* may open Configuration and *what
+  they may edit* (see below).
 - You normally edit settings **through the app** (Configuration screen), not the file.
 
 ## Opening the Configuration screen
@@ -19,13 +19,16 @@ in code. You never rebuild to deploy — you just fill in the connections.
 2. Sign in with your **PMFTC Active Directory** credentials (there is no separate
    admin password any more). The app looks up your AD groups and maps them to the
    `AccountGroups` lists in `settings.json`:
-   - **Admin** — sees and can edit every section, including **PLC**.
-   - **Supervisor** / **Default** — see and can edit everything **except** the PLC
-     section (it is hidden).
+   - **Admin** — sees and can edit every section, including **PLC** and the
+     **Reject cases from machines** list.
+   - **Supervisor** — sees every section, but can only edit the
+     **Reject cases from machines** list (database and PLC fields are read-only).
+   - **Operator** — sees every section but can edit nothing (view only).
    - A user in none of the listed groups is **denied**.
-   - Highest privilege wins if a user is in several categories (Admin > Supervisor > Default).
-3. The screen opens **read-only**. Click **Edit** to unlock the fields — no second
-   password prompt.
+   - Highest privilege wins if a user is in several categories (Admin > Supervisor > Operator).
+3. The screen opens **read-only**. Admin and Supervisor can click **Edit** to unlock
+   the fields they are allowed to change — no second password prompt. (Operator has
+   no Edit button; it is view-only.)
 4. Change what you need, click **Save**, then **restart** when prompted.
 
 ### Test connection buttons
@@ -40,7 +43,7 @@ can be used as soon as the screen opens.
     "Domain": "",
     "Admin":      [],
     "Supervisor": [],
-    "Default":    [],
+    "Operator":   [],
     "DevTestUsers": []
 }
 ```
@@ -67,8 +70,8 @@ can be used as soon as the screen opens.
 | **InExpress → Validate procedure** | The stored proc to call, default `dbo.usp_ValidateCase`. |
 | **InExpress → Timeout** | Max seconds to wait for a validation answer before rejecting. |
 | **C-Cube → Server / Database** | C-Cube's own database, for scan history. Leave blank to skip history. |
-| **PLC → IP / Rack / Slot** | How to reach the Siemens S7-1200. S7-1200 is usually Rack 0, Slot 1. (Admin only.) |
-| **PLC → Data block number** | The shared data block (DB) number in the PLC program. (Admin only.) |
+| **PLC → IP / Rack / Slot** | How to reach the Siemens S7-1200. S7-1200 is usually Rack 0, Slot 1. (Admin can edit; every role can view.) |
+| **PLC → Data block number** | The shared data block (DB) number in the PLC program. (Admin can edit; every role can view.) |
 
 ## Going live at the plant (checklist)
 

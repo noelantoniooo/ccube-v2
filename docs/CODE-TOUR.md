@@ -432,7 +432,7 @@ form mostly *displays* what the engine hands it.
 
 **What they are:** `Settings.cs` defines the *shape* of everything configurable
 (InExpress connection, CCube connection, PLC IP/rack/slot/DB number, station id,
-theme, machine # masking, AccountGroups). `SettingsStore.cs` loads/saves that to
+theme, reject cases from machines, AccountGroups). `SettingsStore.cs` loads/saves that to
 `%ProgramData%\CCube\settings.json`.
 
 **Why it matters for you:** this is how the app moves from your laptop to the plant
@@ -519,7 +519,7 @@ order of usefulness to a newcomer:
   plain text.
 - **`AuthService.cs`** — validates the login typed into the Configuration prompt
   against Active Directory (or the local `DevTestUsers` fallback on a non-domain
-  PC) and maps the user's AD groups to `Admin` / `Supervisor` / `Default`.
+  PC) and maps the user's AD groups to `Admin` / `Supervisor` / `Operator`.
 - **`ConnectionTester.cs`** — the "Test connection" buttons in Settings use this to
   try a DB/PLC connection without saving anything.
 

@@ -25,12 +25,13 @@ REQUIREMENTS
   password (there is no separate admin password). The app maps your AD groups to
   the AccountGroups lists in settings.json:
 
-        Admin       -> sees everything, including the PLC section
-        Supervisor  -> sees everything EXCEPT the PLC section
-        Default     -> sees everything EXCEPT the PLC section
+        Admin       -> sees and edits everything (databases, PLC, machine list)
+        Supervisor  -> sees everything, edits only the machine rejection list
+        Operator    -> sees everything, view only (no edit)
 
   A user in none of the listed groups cannot open Configuration.
   The screen is read-only until you click EDIT (no extra password prompt).
+  Operator has no EDIT button.
 
   Fill in:
   * Station ID
@@ -40,7 +41,7 @@ REQUIREMENTS
   * C-Cube database (history) - optional. Leave blank to keep history in the
     CSV backup only. To use it, first create the table (see section 4).
   * PLC - IP address, Rack (0), Slot (1 for S7-1200), Data block number
-    (default 100). Click "Test PLC reachability".  (Admin only.)
+    (default 100). Click "Test PLC reachability".  (Admin can edit.)
 
   Click SAVE, then restart the app (End task, run CCube.exe again).
 
@@ -108,18 +109,21 @@ REQUIREMENTS
   signal is sent to the PLC.
 
 
-6. MACHINE # MASKING  (optional)
+6. REJECT CASES FROM MACHINES  (optional)
 -------------------------------------------------------------------------------
-  Masking keeps cases from selected case-packer machines (the PLC is told
-  GOOD) while still validating and logging their real result. The list of
-  machine numbers comes from settings.json and starts EMPTY on a new install.
-  To fill it, close the app, open C:\ProgramData\CCube\settings.json in
+  By default every case is validated and the PLC is told Accept/Reject as usual.
+  Under Configuration -> "Reject cases from machines", tick the master checkbox
+  to show the machine list. Every machine is ticked by default (normal reject).
+  UNTICK a machine to EXEMPT it: its cases are still validated, saved and shown
+  with the real result, but the PLC is always told GOOD so the case is kept.
+
+  The list of machine numbers comes from settings.json and starts EMPTY on a new
+  install. To fill it, close the app, open C:\ProgramData\CCube\settings.json in
   Notepad and set, for example:
 
         "AllMachines": [11, 12, 13, 14, 15],
 
-  Save, start the app, then tick machines under Configuration -> Machine #
-  masking.
+  Save, start the app, then configure it under Configuration.
 
 
 7. TROUBLESHOOTING

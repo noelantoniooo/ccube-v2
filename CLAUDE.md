@@ -88,15 +88,17 @@ Two heartbeats run continuously: watch the **PLC heartbeat** (expected to change
 frozen for 2 s means the PLC is hung) and pulse our own **PC heartbeat** each loop (~200 ms), so
 the PLC fail-safe-rejects if the PC dies.
 
-**Machine # masking** (Configuration → checkbox + a grid of machine #s, stored in `settings.json`
-under `Masking`). The roster of machines shown is `Masking.AllMachines`, a plain array that lives
-ONLY in `settings.json` (the code keeps no built-in list) — add/remove numbers there and restart;
-the grid just loops over whatever the file provides. `MaskedMachines` is the ticked subset. When a scanned case's **Case Packer # (machine)** is ticked, the
-case is still validated, saved to CCube + CSV, and shown with its **real** result — the _only_
-change is the signal sent back to the PLC in step 5 is forced to **GOOD**, so the case is
-physically kept (never ejected) whatever InExpress said. This is a deliberate operator override,
-so it doesn't violate the fail-safe rule (it's an explicit config, not silence). It's checked in
-`ScanEngine.IsMachineMasked` and applied only on the PLC path (manual scans don't touch the PLC).
+**Reject cases from machines** (Configuration → checkbox + a grid of machine #s, stored in
+`settings.json` under `Masking`). The roster of machines shown is `Masking.AllMachines`, a plain
+array that lives ONLY in `settings.json` (the code keeps no built-in list) — add/remove numbers
+there and restart; the grid just loops over whatever the file provides. When the master checkbox
+is on, every machine is ticked by default (normal scan → InExpress → Accept/Reject). Unticking a
+machine EXEMPTS it: `MaskedMachines` stores the unticked set, and a case from one of those machines
+is still validated, saved to CCube + CSV, and shown with its **real** result — the _only_ change is
+the signal sent back to the PLC in step 5 is forced to **GOOD**, so the case is physically kept
+(never ejected) whatever InExpress said. This is a deliberate operator override, so it doesn't
+violate the fail-safe rule (it's an explicit config, not silence). It's checked in
+`ScanEngine.IsMachineBypassed` and applied only on the PLC path (manual scans don't touch the PLC).
 
 ## Build / run / test
 
@@ -123,10 +125,11 @@ case but sends nothing to the PLC. It still needs a working InExpress connection
 
 - Copy the published folder (keep `Assets\` beside `CCube.exe`) and run `CCube.exe`.
 - First run creates `%ProgramData%\CCube\settings.json` with placeholder `AccountGroups`
-  (`Admin`, `Supervisor`, `Default`) — populate these with the real PMFTC Active Directory
+  (`Admin`, `Supervisor`, `Operator`) — populate these with the real PMFTC Active Directory
   group names (and set `AccountGroups.Domain` if needed).
 - Clicking **Configuration** prompts for AD credentials (`LoginPromptForm` → `AuthService`):
-  `Admin` sees all sections; `Supervisor` and `Default` do not see the PLC configuration.
+  every role can VIEW all sections; `Admin` can edit everything, `Supervisor` can edit only the
+  "Reject cases from machines" list, and `Operator` is view-only.
   `DevTestUsers` in `AccountGroups` only applies when the PC is not joined to an AD domain.
   DevTestUsers is temporary — development/testing only — and will be removed in a future
   release once real PMFTC Active Directory group names are in place.

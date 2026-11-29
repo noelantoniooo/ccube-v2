@@ -43,10 +43,10 @@ public static class SettingsStore
                                    ?? new AppSettings();
 
             // A hand-edited settings.json can put "null" where a list belongs.
-            // Put the empty lists back so login and masking never trip over null.
+            // Put the empty lists back so login and machine rejection never trip over null.
             settings.AccountGroups.Admin ??= new List<string>();
             settings.AccountGroups.Supervisor ??= new List<string>();
-            settings.AccountGroups.Default ??= new List<string>();
+            settings.AccountGroups.Operator ??= new List<string>();
             settings.AccountGroups.DevTestUsers ??= new List<DevTestUser>();
             settings.Masking.AllMachines ??= new List<int>();
             settings.Masking.MaskedMachines ??= new List<int>();

@@ -34,13 +34,19 @@ public sealed class AppSettings
 }
 
 /// <summary>
-/// Machine # masking. When enabled, a case whose case-packer (machine) number is
-/// ticked is validated and logged exactly as usual, but the verdict sent back to
-/// the PLC is forced to GOOD so the case is physically kept (never ejected) - the
-/// only thing masking changes. Machine numbers run 11-46.
+/// "Reject cases from machines" (Configuration -> checkbox + a grid of machine #s,
+/// stored in settings.json under "Masking").
+///
+/// When the master checkbox is ON, the grid is shown with EVERY machine ticked by
+/// default (ticked = the normal scan -> InExpress -> Accept/Reject path). Unticking
+/// a machine EXEMPTS it: its cases are still validated, saved and shown with their
+/// real result, but the signal sent to the PLC is forced to GOOD so the case is
+/// physically kept. Machine numbers run 11-46.
 /// </summary>
 public sealed class MaskingSettings
 {
+    // Master switch ("Reject cases from machines"). When OFF, every case follows
+    // the normal reject path; the machine grid is hidden.
     public bool Enabled { get; set; }
 
     // The full roster of machine numbers the Configuration screen shows as
@@ -49,8 +55,8 @@ public sealed class MaskingSettings
     // grid simply loops over whatever settings.json provides.
     public List<int> AllMachines { get; set; } = new();
 
-    // The masked subset (the ticked machines). Only cases from these get the
-    // forced-GOOD signal to the PLC.
+    // Machines whose cases are EXEMPT from rejection (shown UNTICKED in the grid).
+    // Only cases from these get the forced-GOOD signal to the PLC.
     public List<int> MaskedMachines { get; set; } = new();
 
     /// <summary>True if this machine's cases should be kept regardless of the result.</summary>
@@ -108,8 +114,11 @@ public sealed class PlcSettings
 /// <summary>
 /// Active Directory account-group mapping for Configuration access.
 /// Users sign in with AD credentials when opening Configuration; their AD groups
-/// are matched against Admin, Supervisor, and Default (highest privilege wins).
-/// Only Admin sees the PLC configuration section.
+/// are matched against Admin, Supervisor, and Operator (highest privilege wins).
+/// All roles can VIEW every section; the role only decides what may be EDITED:
+///   Admin      - everything (databases, PLC, machine rejection).
+///   Supervisor - only the machine rejection list.
+///   Operator   - nothing (view only).
 /// </summary>
 public sealed class AccountGroupSettings
 {
@@ -121,7 +130,7 @@ public sealed class AccountGroupSettings
     // real PMFTC Active Directory group names in settings.json before plant use.
     public List<string> Admin { get; set; } = new();
     public List<string> Supervisor { get; set; } = new();
-    public List<string> Default { get; set; } = new();
+    public List<string> Operator { get; set; } = new();
 
     // Optional test users used ONLY when this PC is not joined to an AD domain
     // (for local dev/testing without plant AD). Ignored on domain-joined PCs.
