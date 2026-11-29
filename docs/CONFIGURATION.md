@@ -30,6 +30,8 @@ in code. You never rebuild to deploy — you just fill in the connections.
    the fields they are allowed to change — no second password prompt. (Operator has
    no Edit button; it is view-only.)
 4. Change what you need, click **Save**, then **restart** when prompted.
+   Admins also see **Reboot** and **Shutdown** buttons on the right side of the
+   button bar — these restart or close the whole app (confirm first).">
 
 ### Test connection buttons
 
