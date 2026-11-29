@@ -61,6 +61,7 @@ public sealed class SettingsForm : Form
     private readonly Dictionary<int, CheckBox> _machineChecks = new();
     // Buttons
     private Button _editButton = null!, _saveButton = null!;
+    private Button _rebootButton = null!, _shutdownButton = null!;
     private Label _lockState = null!;
 
     public SettingsForm(AppSettings settings, AuthResult auth)
@@ -251,6 +252,37 @@ public sealed class SettingsForm : Form
             AddClickFeedback(b);
         }
         bar.Controls.Add(leftButtons);
+
+        // Right side: admin-only Reboot / Shutdown of the whole app. These are
+        // never editable by Supervisor or Operator, so they are only created for
+        // an Admin session.
+        if (_canEditAll)
+        {
+            var rightButtons = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Right,
+                FlowDirection = FlowDirection.RightToLeft,
+                WrapContents = false,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = Theme.SurfaceAlt,
+                Padding = new Padding(0, 11, 12, 0),
+            };
+            _shutdownButton = BarButton("Shutdown", Theme.Reject);
+            _shutdownButton.ForeColor = Color.White;
+            _shutdownButton.Click += (_, _) => ShutdownApp();
+            _rebootButton = BarButton("Reboot", Theme.Amber);
+            _rebootButton.ForeColor = Color.White;
+            _rebootButton.Click += (_, _) => RebootApp();
+            rightButtons.Controls.Add(_shutdownButton);
+            rightButtons.Controls.Add(_rebootButton);
+            foreach (Button b in new[] { _rebootButton, _shutdownButton })
+            {
+                AddClickFeedback(b);
+            }
+            bar.Controls.Add(rightButtons);
+        }
+
         Controls.Add(bar);
     }
 
@@ -598,6 +630,53 @@ public sealed class SettingsForm : Form
             AppLog.Error("Saving settings failed.", ex);
             MessageBox.Show("Could not save settings:\n\n" + ex.Message,
                 "C-Cube", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // Reboot / Shutdown (Admin only)
+    // -------------------------------------------------------------------------
+
+    private void RebootApp()
+    {
+        if (MessageBox.Show("Reboot C-Cube now?\n\nThe app will restart immediately.",
+                "C-Cube", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+        {
+            return;
+        }
+        AppLog.Info($"AUDIT: User '{_auth.Username}' ({_auth.Role}) requested REBOOT of C-Cube.");
+        try
+        {
+            Application.Restart();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Reboot failed.", ex);
+            MessageBox.Show("Could not reboot:\n\n" + ex.Message, "C-Cube",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+    }
+
+    private void ShutdownApp()
+    {
+        if (MessageBox.Show("Shut down C-Cube now?\n\nThe app will close immediately.",
+                "C-Cube", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes)
+        {
+            return;
+        }
+        AppLog.Info($"AUDIT: User '{_auth.Username}' ({_auth.Role}) requested SHUTDOWN of C-Cube.");
+        try
+        {
+            // Close this dialog first, then exit the whole application.
+            DialogResult = DialogResult.Cancel;
+            Close();
+            Application.Exit();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error("Shutdown failed.", ex);
+            MessageBox.Show("Could not shut down:\n\n" + ex.Message, "C-Cube",
+                MessageBoxButtons.OK, MessageBoxIcon.Error);
         }
     }
 
