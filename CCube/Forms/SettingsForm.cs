@@ -210,8 +210,9 @@ public sealed class SettingsForm : Form
         };
 
         // --- Machine rejection ---
-        y = Section("Machine rejection", y);
-        _maskEnabled = AddCheck("Reject cases from machines", ref y, _maskFields);
+        // The heading and its on/off checkbox share a single line.
+        y = SectionWithCheck("Machine rejection", "Reject cases from machines",
+            y, _maskFields, out _maskEnabled);
         y = AddMachineGrid(ref y);
         // The machine grid only shows when the feature is enabled.
         _maskEnabled.CheckedChanged += (_, _) =>
@@ -265,6 +266,37 @@ public sealed class SettingsForm : Form
         _body.Controls.Add(header);
         RegisterRow(top, 42, header);
         return y + 30;
+    }
+
+    // Like Section(), but puts a checkbox on the same line as the heading (used by
+    // "Machine rejection", where the on/off switch belongs next to the title).
+    private int SectionWithCheck(string title, string checkLabel, int y,
+        List<Control> target, out CheckBox check)
+    {
+        int top = y;
+        int rowTop = y + 12;
+
+        var header = MakeLabel(title, 20, rowTop, Theme.Accent);
+        header.Font = Theme.BoldFont;
+        header.AutoSize = true;
+        _body.Controls.Add(header);
+
+        check = new CheckBox
+        {
+            Text = checkLabel,
+            AutoSize = true,
+            ForeColor = Theme.Text,
+        };
+        _body.Controls.Add(check);
+        target.Add(check);
+
+        // Vertically centre the checkbox text on the heading's line.
+        check.Top = rowTop + Math.Max(0, (header.PreferredSize.Height - check.PreferredSize.Height) / 2);
+        check.Left = 230;
+
+        // One row holds both, so RelayoutBody() moves them together.
+        RegisterRow(top, 42, header, check);
+        return y + 42;
     }
 
     private static Label MakeLabel(string text, int x, int y, Color colour) => new()
