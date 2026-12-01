@@ -1,7 +1,8 @@
 /* ============================================================================
    02-inexpress-validate.sql
    ----------------------------------------------------------------------------
-   LOCAL InExpress SIMULATION for development/testing (database: InExpress2).
+   LOCAL InExpress SIMULATION for development, testing and the DEMO
+   (database: InExpress2).
 
    >>> This is a stand-in for the plant. PMI owns the real InExpress. <<<
    It is built to match the schema we saw on site, table by table: the same
@@ -19,9 +20,9 @@
      1. Drops the older stand-ins (dbo.CaseData etc.) from earlier experiments.
      2. Creates the three tables with the real column names, types and keys,
         plus the indexes the procedure needs to be fast.
-     3. Seeds them with the rows photographed on site, plus variants that test
-        the tricky cases (other event type, orphan event, two order versions,
-        two events for one barcode).
+     3. Seeds them with the row photographed on site plus the DEMO CASES listed
+        in docs/DEMO-BARCODES.md (good cases, versioned order, non-packing
+        event, orphan event, no-fallback case, unknown barcode).
      4. Creates dbo.usp_ValidateCase with the real logic.
      5. Runs the test calls and shows what the app will get back.
 
@@ -45,7 +46,9 @@ GO
 
 /* ---- 2. The three InExpress tables ----------------------------------------- */
 IF SCHEMA_ID('PLS') IS NULL EXEC ('CREATE SCHEMA PLS');
+GO
 IF SCHEMA_ID('intobj') IS NULL EXEC ('CREATE SCHEMA intobj');
+GO
 IF SCHEMA_ID('mda') IS NULL EXEC ('CREATE SCHEMA mda');
 GO
 
@@ -134,45 +137,65 @@ CREATE INDEX IX_PlsEvents_ParentOrFirstCode
     INCLUDE (OrderNumber);
 GO
 
-/* ---- 3. Seed data that mirrors the real rows seen on site ------------------ */
+/* ---- 3. Seed data: the real row + the demo cases ---------------------------- */
 INSERT INTO [mda].[ManufacturedProducts]
     (Id, Code, Description, RecordDate, UpdateDate, Version, Missing, IsDisabled) VALUES
     (400174, N'FAD81645.07', N'MARLBORO RED 3.5 KS BOX 20',       '2026-02-15T22:19:06.906', '2026-02-15T22:19:06.906', 1, 0, 0),
     (400175, N'FAD81645.08', N'MARLBORO GOLD 3.5 KS BOX 20',      '2026-02-15T22:20:11.220', '2026-02-15T22:20:11.220', 1, 0, 0),
-    (400176, N'FAD81645.09', N'MARLBORO ICE BLAST 3.5 KS BOX 20', '2026-02-15T22:21:45.500', '2026-02-15T22:21:45.500', 1, 0, 0);
+    (400176, N'FAD81645.09', N'MARLBORO ICE BLAST 3.5 KS BOX 20', '2026-02-15T22:21:45.500', '2026-02-15T22:21:45.500', 1, 0, 0),
+    (400177, N'FAD81645.10', N'FORTUNE RED 3.5 KS BOX 20',        '2026-02-15T22:22:12.100', '2026-02-15T22:22:12.100', 1, 0, 0),
+    (400178, N'FAD81645.11', N'PHILIP MORRIS BLUE 3.5 KS BOX 20', '2026-02-15T22:23:30.870', '2026-02-15T22:23:30.870', 1, 0, 0);
 GO
 
 /* Order 101433487 is the real one from site (HostId 184, line 800014).
-   Order 101433490 deliberately has TWO versions -> only the newest counts. */
+   Order 101433489 deliberately has TWO versions -> only the newest counts. */
 INSERT INTO [intobj].[OrderHistory]
     (Id, OrderVersion, OrderNumber, HostId, OrderType, RecordDate,
      ProductionCenterId, ProductionLineId, ManufacturedProductId, MarketId, [State], StateDate, UpdateDate) VALUES
     (184,   1, 101433487, 184, 0, '2026-11-16T06:06:24.088', 700001, 800014, 400174, 500001, 0, '2026-11-16T06:06:24.088', '2026-11-16T06:06:24.088'),
     (185,   1, 101433488, 184, 0, '2026-11-16T06:20:02.100', 700001, 800014, 400175, 500001, 0, '2026-11-16T06:20:02.100', '2026-11-16T06:20:02.100'),
-    (186,   1, 101433490, 184, 0, '2026-11-16T07:00:00.000', 700001, 800014, 400175, 500001, 0, '2026-11-16T07:00:00.000', '2026-11-16T07:00:00.000'),
-    (187,   2, 101433490, 184, 0, '2026-11-16T07:30:00.000', 700001, 800014, 400176, 500001, 0, '2026-11-16T07:30:00.000', '2026-11-16T07:30:00.000');
+    (186,   1, 101433489, 184, 0, '2026-11-16T07:00:00.000', 700001, 800014, 400175, 500001, 0, '2026-11-16T07:00:00.000', '2026-11-16T07:00:00.000'),
+    (187,   2, 101433489, 184, 0, '2026-11-16T07:30:00.000', 700001, 800014, 400176, 500001, 0, '2026-11-16T07:30:00.000', '2026-11-16T07:30:00.000'),
+    (188,   1, 101433490, 184, 0, '2026-11-16T08:10:41.500', 700001, 800014, 400177, 500001, 0, '2026-11-16T08:10:41.500', '2026-11-16T08:10:41.500'),
+    (189,   1, 101433491, 184, 0, '2026-11-16T08:40:09.020', 700001, 800014, 400178, 500001, 0, '2026-11-16T08:40:09.020', '2026-11-16T08:40:09.020');
 GO
 
-/* Every case here is a 40-character barcode like the one photographed on site:
-   '010541070651885620891126112010MB34085922' (30 chars + 10-char suffix).       */
+/* THE DEMO CASES (docs/DEMO-BARCODES.md). Two label families:
+     - '010541070651885620891126112010MB340859xx' - the real label read on site
+     - '011046120000000X0000YY25092Z0000PPHHMMSS'  - the plant's older label style,
+       which carries a different Case Packer # (chars 33-34) per case             */
 INSERT INTO [PLS].[PlsEvents] (EventId, EventTypeId, ParentOrFirstCode, OrderNumber) VALUES
-    -- the real barcode from site                                          -> VALID, order 101433487
+    -- 1. the real barcode from site                                     -> GOOD, MARLBORO RED
     (500000000044614541, 1, N'010541070651885620891126112010MB34085922', 101433487),
-    -- plain second case                                                   -> VALID, order 101433488
+    -- 2. plain second case                                              -> GOOD, MARLBORO GOLD
     (500000000044614550, 1, N'010541070651885620891126112010MB34085923', 101433488),
-    -- exists, but only as a DIFFERENT event type                          -> INVALID
+    -- 3. exists, but only as a DIFFERENT event type                     -> REJECT
     (500000000044614555, 2, N'010541070651885620891126112010MB34085924', 101433488),
-    -- order with two versions: the newest (OrderVersion 2) must win       -> VALID, order 101433490
-    (500000000044614560, 1, N'010541070651885620891126112010MB34085925', 101433490),
-    -- event points at an order that does not exist (orphan)               -> INVALID
+    -- 4. order with two versions: the newest (v2) must win              -> GOOD, ICE BLAST
+    (500000000044614560, 1, N'010541070651885620891126112010MB34085925', 101433489),
+    -- 5. event points at an order that does not exist (orphan)          -> REJECT
     (500000000044614565, 1, N'010541070651885620891126112010MB34085926', 999999999),
-    -- two packing events for one barcode: the newest EventId must win     -> VALID, order 101433488
+    -- 6. two packing events: the newest EventId must win                -> GOOD, MARLBORO GOLD
     (500000000044614570, 1, N'010541070651885620891126112010MB34085927', 101433490),
     (500000000044614571, 1, N'010541070651885620891126112010MB34085927', 101433488),
-    -- newest event points at an order that does not exist, an older one is
-    -- fine: the case must be REJECTED, never answered from the older event  -> INVALID
+    -- 7. newest event orphaned, older event fine                        -> REJECT (no fallback)
     (500000000044614580, 1, N'010541070651885620891126112010MB34085928', 101433488),
-    (500000000044614581, 1, N'010541070651885620891126112010MB34085928', 999999999);
+    (500000000044614581, 1, N'010541070651885620891126112010MB34085928', 999999999),
+    -- 8-12. demo labels: Case Packer 11..15, one per product            -> GOOD
+    (500000000044614590, 1, N'0110461200000001000001250921000011143005', 101433487),
+    (500000000044614591, 1, N'0110461200000002000002250921000012143009', 101433488),
+    (500000000044614592, 1, N'0110461200000003000003250920000013223000', 101433489),
+    (500000000044614593, 1, N'0110461200000004000004250921000014230015', 101433490),
+    (500000000044614594, 1, N'0110461200000005000005250921000015233018', 101433491),
+    -- 13. demo label, Case Packer 16: only a non-packing event exists   -> REJECT
+    (500000000044614595, 2, N'0110461200000006000006250921000016233022', 101433488),
+    -- 14. demo label, Case Packer 17: packing event, order missing      -> REJECT
+    (500000000044614596, 1, N'0110461200000007000007250921000017233025', 999999999),
+    -- 15. demo label, Case Packer 18: newest event orphaned, older fine -> REJECT (no fallback)
+    (500000000044614597, 1, N'0110461200000008000008250921000018233028', 101433487),
+    (500000000044614598, 1, N'0110461200000008000008250921000018233028', 999999999);
+    -- 16. demo label, Case Packer 19 ('...000009...1933031') is deliberately
+    --     NOT in InExpress -> REJECT
 GO
 
 PRINT 'Created and seeded PLS.PlsEvents, intobj.OrderHistory, mda.ManufacturedProducts.';
@@ -227,34 +250,46 @@ PRINT 'Created/updated dbo.usp_ValidateCase.';
 GO
 
 /* ---- 5. The test calls ---------------------------------------------------- */
-PRINT '--- 1. Real case from site (expect IsValid 1, Id 101433487, FAD81645.07, MARLBORO RED)';
+PRINT '--- 1. Real case from site (GOOD, Id 101433487, FAD81645.07, MARLBORO RED)';
 EXEC [dbo].[usp_ValidateCase] @Barcode = N'010541070651885620891126112010MB34085922';
 
-PRINT '--- 2. Second case (expect IsValid 1, Id 101433488, FAD81645.08)';
-EXEC [dbo].[usp_ValidateCase] @Barcode = N'010541070651885620891126112010MB34085923';
+PRINT '--- 2. Demo label, packer 11 (GOOD, MARLBORO RED)';
+EXEC [dbo].[usp_ValidateCase] @Barcode = N'0110461200000001000001250921000011143005';
 
-PRINT '--- 3. Only another event type (expect IsValid 0, all details NULL)';
-EXEC [dbo].[usp_ValidateCase] @Barcode = N'010541070651885620891126112010MB34085924';
+PRINT '--- 3. Demo label, packer 12 (GOOD, MARLBORO GOLD)';
+EXEC [dbo].[usp_ValidateCase] @Barcode = N'0110461200000002000002250921000012143009';
 
-PRINT '--- 4. Two order versions (expect IsValid 1, FAD81645.09 - version 2 wins)';
-EXEC [dbo].[usp_ValidateCase] @Barcode = N'010541070651885620891126112010MB34085925';
+PRINT '--- 4. Demo label, packer 13 (GOOD, ICE BLAST - newest order version wins)';
+EXEC [dbo].[usp_ValidateCase] @Barcode = N'0110461200000003000003250920000013223000';
 
-PRINT '--- 5. Orphan event, order missing (expect IsValid 0)';
-EXEC [dbo].[usp_ValidateCase] @Barcode = N'010541070651885620891126112010MB34085926';
+PRINT '--- 5. Demo label, packer 14 (GOOD, FORTUNE RED)';
+EXEC [dbo].[usp_ValidateCase] @Barcode = N'0110461200000004000004250921000014230015';
 
-PRINT '--- 6. Two packing events (expect IsValid 1, Id 101433488 - newest EventId wins)';
-EXEC [dbo].[usp_ValidateCase] @Barcode = N'010541070651885620891126112010MB34085927';
+PRINT '--- 6. Demo label, packer 15 (GOOD, PHILIP MORRIS BLUE)';
+EXEC [dbo].[usp_ValidateCase] @Barcode = N'0110461200000005000005250921000015233018';
 
-PRINT '--- 7. Newest event orphaned, older one fine (expect IsValid 0 - no fallback)';
-EXEC [dbo].[usp_ValidateCase] @Barcode = N'010541070651885620891126112010MB34085928';
+PRINT '--- 7. Demo label, packer 16 - only a non-packing event (REJECT)';
+EXEC [dbo].[usp_ValidateCase] @Barcode = N'0110461200000006000006250921000016233022';
 
-PRINT '--- 8. Unknown barcode (expect IsValid 0)';
+PRINT '--- 8. Demo label, packer 17 - packing event, order missing (REJECT)';
+EXEC [dbo].[usp_ValidateCase] @Barcode = N'0110461200000007000007250921000017233025';
+
+PRINT '--- 9. Demo label, packer 18 - newest event orphaned, older fine (REJECT, no fallback)';
+EXEC [dbo].[usp_ValidateCase] @Barcode = N'0110461200000008000008250921000018233028';
+
+PRINT '--- 10. Demo label, packer 19 - barcode InExpress never saw (REJECT)';
+EXEC [dbo].[usp_ValidateCase] @Barcode = N'0110461200000009000009250921000019233031';
+
+PRINT '--- 11. Unknown barcode (REJECT)';
 EXEC [dbo].[usp_ValidateCase] @Barcode = N'0000000000000000000000000000000000000000';
+
+PRINT '--- 12. Two events, newest wins (GOOD, MARLBORO GOLD - not FORTUNE RED)';
+EXEC [dbo].[usp_ValidateCase] @Barcode = N'010541070651885620891126112010MB34085927';
 GO
 
 /* ---- 6. Why this shape instead of one plain INNER JOIN --------------------
    A plain join on OrderNumber multiplies rows when an order has several
-   versions. Order 101433490 has two, so this query returns TWO rows with two
+   versions. Order 101433489 has two, so this query returns TWO rows with two
    different products - the OLD product is a real possibility, not a
    theoretical one:                                                              */
 PRINT '--- Plain INNER JOIN on the 2-version order (WRONG: returns 2 rows, old product too)';
@@ -262,7 +297,7 @@ SELECT p.[OrderNumber] AS Id, m.[Code] AS FaCode, o.[OrderVersion]
 FROM [PLS].[PlsEvents] AS p
 INNER JOIN [intobj].[OrderHistory] AS o ON o.[OrderNumber] = p.[OrderNumber]
 INNER JOIN [mda].[ManufacturedProducts] AS m ON m.[Id] = o.[ManufacturedProductId]
-WHERE p.[ParentOrFirstCode] = N'010541070651885620891126112010MB34085925'
+WHERE p.[ParentOrFirstCode] = N'0110461200000003000003250920000013223000'
   AND p.[EventTypeId] = 1;
 
 /* And on a barcode with two events, a plain join also answers from the OLDER
@@ -273,7 +308,7 @@ SELECT p.[EventId], p.[OrderNumber] AS Id, m.[Code] AS FaCode
 FROM [PLS].[PlsEvents] AS p
 INNER JOIN [intobj].[OrderHistory] AS o ON o.[OrderNumber] = p.[OrderNumber]
 INNER JOIN [mda].[ManufacturedProducts] AS m ON m.[Id] = o.[ManufacturedProductId]
-WHERE p.[ParentOrFirstCode] = N'010541070651885620891126112010MB34085928'
+WHERE p.[ParentOrFirstCode] = N'0110461200000008000008250921000018233028'
   AND p.[EventTypeId] = 1
 ORDER BY p.[EventId] DESC;
 GO
