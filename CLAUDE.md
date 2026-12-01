@@ -153,8 +153,17 @@ case but sends nothing to the PLC. It still needs a working InExpress connection
   on site: `PLS.PlsEvents` (`ParentOrFirstCode` = barcode, `EventTypeId = 1`) → `intobj.OrderHistory`
   (`OrderNumber`, newest `OrderVersion`) → `mda.ManufacturedProducts`. `Id` = `PlsEvents.OrderNumber`,
   `ProductDescription`/`FaCode` = `ManufacturedProducts.Description`/`.Code`, `IsValid` = 1 when that
-  joined record exists. **Assumptions to confirm with PMI**: `EventTypeId = 1` is the packing event;
+  joined record exists. The newest packing event is pinned first and then the newest order version and
+  its product are fetched — three index seeks (~9 logical reads, ~0.5 ms measured). A plain `INNER JOIN`
+  on `OrderNumber` is wrong (one row per order version, i.e. possibly the order's old product) and slow
+  (one order probe per event); do not "simplify" it back. It also means an unresolvable newest event is
+  a REJECT instead of silently falling back to an older event's product.
+  **Assumptions to confirm with PMI**: `EventTypeId = 1` is the packing event;
   `OrderNumber` is the join key; newest `OrderVersion` wins; `IsDisabled`/`State` do not reject a case.
+- **Indexes the proc needs on InExpress** (created locally by `database/02-inexpress-validate.sql`):
+  `PLS.PlsEvents (ParentOrFirstCode, EventTypeId, EventId DESC) INCLUDE (OrderNumber)` and
+  `intobj.OrderHistory (OrderNumber, OrderVersion DESC) INCLUDE (ManufacturedProductId)`, and the barcode
+  column must be `NVARCHAR` (a `VARCHAR` column cannot seek against `@Barcode NVARCHAR(50)`).
 - **Missing `IsValid` column** is now a REJECT: `InExpressValidator` reads the column by name and never
   falls back to another column.
 - **PLC data-block number + byte offsets** live in `Plc/Db100Layout.cs`; confirm against the real

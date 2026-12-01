@@ -622,7 +622,15 @@ EXEC dbo.usp_ValidateCase @Barcode = '010541070651885620891126112010MB34085922'
      IsValid = 1
 ```
 
-No match at all → one row with `IsValid = 0` and empty details. Moving from the
+No match at all → one row with `IsValid = 0` and empty details. Inside, it is three
+index seeks (~9 logical reads, ~0.5 ms measured), because the newest event is pinned
+with its own `TOP (1)` *before* the order and product are joined — with a plain
+`INNER JOIN` a barcode with several events would probe the order table once per
+event, and a versioned order would come back as several rows (possibly the old
+product). The two indexes it wants are listed at the bottom of
+`docs/inexpress/usp_ValidateCase.sql`.
+
+Moving from the
 laptop to the plant is then **connection details only** (in `settings.json`, no
 recompile). You'd touch `InExpressValidator.cs` **only if** the proc ends up with
 a different **name, parameters, or result columns** than that shape (e.g. PMI

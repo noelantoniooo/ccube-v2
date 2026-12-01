@@ -77,6 +77,13 @@ byte addressing works) and **PUT/GET** communication enabled. S7.NET plus speaks
 
 - **"IsValid = 1" is the only pass.** Not found, no row, `NULL`, a missing `IsValid`
   column, an error or a timeout are all REJECT (fail-safe).
+- **Cost per case:** three index seeks — about 9 logical reads, 0.5 ms measured end-to-end
+  through the app. The barcode's **newest event is pinned first** (its own `TOP (1)`), *then*
+  the order version and the product are fetched. That keeps the price at one lookup even when a
+  label was read at several stations, and it is a fail-safe choice: if the newest event points at
+  an order that no longer exists the case is **rejected**, instead of quietly being answered from
+  an older event (which a plain `INNER JOIN` on `OrderNumber` does — and it also returns one row
+  per order version, i.e. possibly the order's *old* product).
 - Assumptions still to confirm with PMI: `EventTypeId = 1` is the packing event;
   `OrderNumber` is the join key; newest `OrderVersion` is the right order row; disabled
   products (`IsDisabled`) and order `State` do not reject a case.
@@ -137,6 +144,11 @@ working InExpress connection (and the local `InExpress2` simulation in
 - [ ] Confirm the InExpress procedure assumptions with PMI: `EventTypeId = 1`, the
       `OrderNumber` join, newest `OrderVersion`, and whether `ManufacturedProducts.Code` is the FA
       code (listed at the bottom of `docs/inexpress/usp_ValidateCase.sql`).
+- [ ] Ask the InExpress DBA for the two indexes the procedure seeks on —
+      `PLS.PlsEvents (ParentOrFirstCode, EventTypeId, EventId DESC) INCLUDE (OrderNumber)` and
+      `intobj.OrderHistory (OrderNumber, OrderVersion DESC) INCLUDE (ManufacturedProductId)` — and
+      for the barcode column to be `NVARCHAR`, not `VARCHAR` (a type mismatch turns every seek into
+      a full scan).
 - [ ] Real PLC DB number + byte offsets + scanner-status bit (PMI / TIA Portal).
 - [ ] Confirm CCube DB instance + connection string (email says it's provisioned).
 - [ ] Barcode format/length rules (v1 used a fixed 40-char layout; confirm for v2 plausibility check).

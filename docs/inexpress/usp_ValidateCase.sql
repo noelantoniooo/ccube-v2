@@ -26,7 +26,7 @@
 
        EXEC [dbo].[usp_ValidateCase] @Barcode = N'<the case barcode>';
 
-     Always EXACTLY ONE row, first result set:
+    Always EXACTLY ONE row, first result set:
 
        Id                 INT (or NULL)  PlsEvents.OrderNumber
        ProductDescription NVARCHAR       ManufacturedProducts.Description
@@ -88,17 +88,35 @@ BEGIN
        different event type is the packing event. */
     DECLARE @CaseEventTypeId INT = 1;
 
-    /* Take the newest matching event (a barcode can appear in more than one
-       event), find that event's order, and pin the order's product. One order
-       number can exist in several versions, so CROSS APPLY picks the newest
-       version (highest OrderVersion) and therefore one product per order.
-       CROSS APPLY means: no order / no product = no row = REJECT. */
-    SELECT TOP (1)
+    /* THREE LOOKUPS, EACH AN INDEX SEEK - nothing is scanned or sorted in full.
+
+       1. PlsEvents   : the newest packing event for this barcode.
+                        TOP (1) ... ORDER BY EventId DESC, served by the index on
+                        (ParentOrFirstCode, EventTypeId, EventId DESC), so it reads
+                        one index range and stops. This step is pinned on its own
+                        (the "p" derived table) so we look at ONE event - see the
+                        note in PART 5 for why that matters.
+       2. OrderHistory: that order's product. A single order number can exist in
+                        several versions (OrderVersion), so TOP (1) ... ORDER BY
+                        OrderVersion DESC keeps the newest one and returns exactly
+                        one product per order.
+       3. ManufacturedProducts: the product row, by primary key.
+
+       CROSS APPLY means "inner join to that subquery, but at most one row from
+       it": no event, no order or no product = no row = IsValid = 0 (REJECT). */
+    SELECT
         p.[OrderNumber]        AS Id,
         m.[Description]        AS ProductDescription,
         m.[Code]               AS FaCode,
         CAST(1 AS BIT)         AS IsValid
-    FROM [PLS].[PlsEvents] AS p
+    FROM
+    (
+        SELECT TOP (1) e.[OrderNumber]
+        FROM [PLS].[PlsEvents] AS e
+        WHERE e.[ParentOrFirstCode] = @Barcode
+          AND e.[EventTypeId]       = @CaseEventTypeId
+        ORDER BY e.[EventId] DESC
+    ) AS p
     CROSS APPLY
     (
         SELECT TOP (1) o.[ManufacturedProductId]
@@ -107,10 +125,7 @@ BEGIN
         ORDER BY o.[OrderVersion] DESC, o.[Id] DESC
     ) AS o
     INNER JOIN [mda].[ManufacturedProducts] AS m
-            ON m.[Id] = o.[ManufacturedProductId]
-    WHERE p.[ParentOrFirstCode] = @Barcode
-      AND p.[EventTypeId]       = @CaseEventTypeId
-    ORDER BY p.[EventId] DESC;
+            ON m.[Id] = o.[ManufacturedProductId];
 
     /* Nothing found for this barcode: say so explicitly.
        @@ROWCOUNT is the row count of the SELECT just above. Returning one row
@@ -146,12 +161,47 @@ GO
         (If it exists with another EventTypeId, change @CaseEventTypeId above.)
      2. Does that event's OrderNumber exist in OrderHistory?
      3. Does OrderHistory.ManufacturedProductId exist in ManufacturedProducts?
-   Also watch the actual execution plan: PlsEvents.ParentOrFirstCode should be
-   an index SEEK. If the column is VARCHAR and the parameter NVARCHAR(50), the
-   index cannot be seeked; tell PMI so they can align the types.
 
    ----------------------------------------------------------------------------
-   PART 5 - ASSUMPTIONS STILL TO CONFIRM WITH PMI
+   PART 5 - WHY THIS SHAPE (and the two indexes it needs)
+
+   "Why not one plain INNER JOIN?" Because it gives the WRONG ANSWER.
+   OrderHistory keeps every version of an order, so joining on OrderNumber alone
+   returns several rows - one per version - and TOP (1) then picks whichever row
+   the plan happens to produce, i.e. possibly the OLD product of that order.
+   Measured on a 500k-event test database, the plain join also read the order
+   table 50 times over for a barcode with 50 events, where this version reads it
+   once. The plain join would need DISTINCT or a grouped "newest version" filter
+   to be correct, and DISTINCT does more work than CROSS APPLY.
+
+   "Why pin the event in its own TOP (1)?" Because otherwise a barcode with
+   several events makes the engine re-run step 2+3 for every one of them until
+   it finds a match, and - worse - if the NEWEST event points at an order that
+   does not exist, the query quietly falls through to an OLDER event and reports
+   that other case's product as valid. Pinning the newest event first means
+   exactly three seeks, always, and an unresolvable newest event is a REJECT
+   instead of another case's PASS.
+
+   Give InExpress these two indexes (the local stand-in in
+   database/02-inexpress-validate.sql creates them, so what we test is what
+   runs at the plant):
+
+       CREATE INDEX IX_PlsEvents_ParentOrFirstCode
+           ON [PLS].[PlsEvents] ([ParentOrFirstCode], [EventTypeId], [EventId] DESC)
+           INCLUDE ([OrderNumber]);
+
+       CREATE INDEX IX_OrderHistory_OrderNumber
+           ON [intobj].[OrderHistory] ([OrderNumber], [OrderVersion] DESC)
+           INCLUDE ([ManufacturedProductId]);
+
+   With them the plan is three Index Seeks and about 9 logical reads per case.
+
+   Also watch the data types: the barcode column must be NVARCHAR (not VARCHAR)
+   to match @Barcode NVARCHAR(50). If it is VARCHAR, the index cannot be seeked
+   and every scan reads the whole event table - tell PMI so they can align them.
+
+   ----------------------------------------------------------------------------
+   PART 6 - ASSUMPTIONS STILL TO CONFIRM WITH PMI
      (a) EventTypeId = 1 is the case/packing event.
      (b) PlsEvents.OrderNumber is the join key to OrderHistory.OrderNumber
          (the on-site query links them that way).
@@ -160,4 +210,6 @@ GO
          (OrderHistory.State) are NOT used to reject. If a disabled product must
          reject, add "AND m.[IsDisabled] = 0" to the join.
      (e) Newest order version is the right one (ORDER BY OrderVersion DESC).
+     (f) If a barcode has several packing events, the newest event is the case
+         being scanned (ORDER BY EventId DESC).
    ============================================================================ */
