@@ -61,13 +61,25 @@ which is configured in `settings.json`).
 
 ### How to demonstrate it
 
+Masking can only be seen on a **real PLC case** (the PLC path), because Manual Scan
+never touches the PLC. With no PLC on the demo laptop, do it like this:
+
 1. Click **Configuration**, sign in as `Admin` or `Supervisor`.
 2. Open **Reject cases from machines**, tick the master checkbox to enable it.
 3. Untick machine **17** (and/or **16**). Click **Save**, answer **Yes** to restart.
-4. Run case **8** (packer 17, a reject). The Case Logs row still shows **Reject**, but the
-   Event Logs note `machine exempt from rejection -> PLC told GOOD (actual result NotValid)`.
-   With a PLC attached, that case would be kept instead of ejected.
-5. Turn the master checkbox off and restart to put the station back to normal.
+4. Show the grid: machine 17 is now greyed out / unticked while the others stay ticked.
+5. Run case **8** (packer 17, a reject) through **Manual Scan**: the Case Logs row
+   still shows **Reject** - that is by design, masking never changes what is recorded -
+   but the **Event Logs** now print
+   `Manual check: machine 17 is exempt from rejection (would be kept on a real line); real result NotValid`.
+6. Explain that on a real line that case would be **kept** instead of ejected, and that
+   the PLC signal is logged as `machine exempt from rejection -> PLC told GOOD
+   (actual result NotValid)` in the **Event Logs** panel and in the daily log file
+   (`%LocalAppData%\CCube\logs\ccube-YYYYMMDD.log`).
+7. Turn the master checkbox off and restart to put the station back to normal.
+
+If you do have a PLC on the demo bench, run case 8 as a **real** case instead of a
+Manual Scan and the Event Logs line above will appear on screen.
 
 ## Housekeeping
 

@@ -216,6 +216,16 @@ public sealed class ScanEngine : IDisposable
         (ResultCode code, CaseResult? info, int inExpressMs) =
             DecideVerdict(barcode, scannerNoRead, "manual");
 
+        // Masking only changes the signal sent to the PLC, so it has no effect on a
+        // Manual Scan. Log it anyway so an operator (or a demo on a laptop) can
+        // confirm from the Event Logs that a machine is correctly configured as
+        // exempt, without needing a real PLC on the line.
+        if (IsMachineBypassed(barcode) && !code.IsPass())
+        {
+            AppLog.Info($"Manual check: machine {BarcodeFields.CasePacker(barcode)} is exempt from "
+                + $"rejection (would be kept on a real line); real result {code}.");
+        }
+
         Report(barcode, code, info, inExpressMs, startedAt, "Manual check");
     }
 
