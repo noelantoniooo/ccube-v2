@@ -173,10 +173,12 @@ case but sends nothing to the PLC. It still needs a working InExpress connection
 - **Barcode field positions** (v1's CBL rule, all in `Core/Validation.cs` → `BarcodeFields`,
   1-based chars): **Case Packer #** = chars 33-34; **Production Date/Time** = year 23-24,
   month 25-26, day 27-28, hour 35-36, min 37-38, sec 39-40. These feed display/history only,
-  never the verdict. Confirm the real positions with PMI; they return null for a short/garbled
-  barcode so the grid shows a blank cell instead of a wrong value. NB: the real 40-char barcode seen
-  on site (`010541070651885620891126112010MB34085922`) does not yield a sensible date with these
-  positions, so this is the most likely thing still to be wrong.
+  never the verdict. They return null for a short/garbled barcode so the grid shows a blank cell
+  instead of a wrong value. **Checked against the real site barcode**
+  `010541070651885620891126112010MB34085922` and it parses correctly: chars 23-28 are `261120`
+  (2026-11-20), 33-34 are `34` (Case Packer #34) and 35-40 are `085922` (08:59:22), i.e. the
+  layout is `... YYMMDD 10 MB <packer 2> HHMMSS`. Still worth a confirming word with PMI, but
+  the mapping is no longer a suspicion.
 - **Local test databases**: `localhost\SQLEXPRESS`, `InExpress2` (`PLS.PlsEvents`,
   `intobj.OrderHistory`, `mda.ManufacturedProducts` + the real `usp_ValidateCase`) and `CCube2`
   (`dbo.ScanHistory`). Recreate/refresh them by running `database/02-inexpress-validate.sql` and
