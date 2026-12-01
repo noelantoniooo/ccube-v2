@@ -36,7 +36,10 @@ If it fails, read the red text — it names the **file and line number**. Click 
   ```powershell
   .\scripts\start.ps1
   ```
-To try it with no hardware, turn on **Demo mode** in Settings and inject a barcode.
+To try it with no hardware (no PLC), use **Manual Scan** on the run screen: type or scan a barcode
+and it goes through the same validate → display → save path without touching the PLC. It still
+needs a working InExpress connection — for a laptop, run `database\02-inexpress-validate.sql` on a
+local `InExpress2` database to get one.
 
 ## 4. Debug it (find out *why* something breaks)
 
@@ -64,8 +67,8 @@ Produces a self-contained folder that runs on a PC with **nothing installed**:
 ```powershell
 .\scripts\publish.ps1
 ```
-Copy the whole `publish` folder to the plant PC and run `CCube.exe`. Then open Settings, enter the
-real connection details, turn Demo off, and restart.
+Copy the whole `publish` folder to the plant PC and run `CCube.exe`. Then open Configuration, enter
+the real connection details, Save, and restart.
 
 ## 7. Editing a screen (WinForms)
 

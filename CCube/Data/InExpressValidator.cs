@@ -11,9 +11,17 @@
 //     EXEC dbo.usp_ValidateCase @Barcode = '...'
 //   returns exactly ONE row with:
 //     IsValid            bit       1 = valid (PASS), 0 = invalid (REJECT)  [required]
-//     Id                 int       the InExpress row id                    [optional]
+//     Id                 int       the InExpress order number              [optional]
 //     ProductDescription nvarchar  for display + history                   [optional]
 //     FaCode             nvarchar  for display + history                   [optional]
+//
+// The official implementation of that procedure (written against the real
+// InExpress tables: PLS.PlsEvents -> intobj.OrderHistory -> mda.ManufacturedProducts)
+// is docs/inexpress/usp_ValidateCase.sql.
+//
+// The column named "IsValid" is REQUIRED. If a procedure returns no IsValid
+// column we REJECT: reading "some other column" instead could turn a case id
+// into a false PASS, and silence is never a PASS.
 //
 // Security: the barcode is passed as a PARAMETER (@Barcode), never glued into the
 // SQL text, so a malicious barcode can't inject SQL.
@@ -102,11 +110,13 @@ public sealed class InExpressValidator : IValidator
         }
     }
 
-    // Find the "IsValid" column (by name; fall back to the first column) and read
-    // it flexibly, accepting bit/int/bool - anything that means non-zero = valid.
+    // Read the "IsValid" column BY NAME. It is required: if the procedure has no
+    // column with that name we reject (never fall back to "the first column",
+    // which could be the Id and would read as a false PASS).
+    // The value is read flexibly - bit/int/numeric, anything non-zero = valid.
     private static bool ReadIsValid(SqlDataReader reader)
     {
-        int col = 0;
+        int col = -1;
         for (int i = 0; i < reader.FieldCount; i++)
         {
             if (string.Equals(reader.GetName(i), "IsValid", StringComparison.OrdinalIgnoreCase))
@@ -114,6 +124,13 @@ public sealed class InExpressValidator : IValidator
                 col = i;
                 break;
             }
+        }
+
+        if (col < 0)
+        {
+            // Fail-safe: a proc that doesn't tell us pass/fail can't pass a case.
+            AppLog.Error("InExpress answer has no 'IsValid' column -> treating as INVALID.");
+            return false;
         }
 
         if (reader.IsDBNull(col))
@@ -148,6 +165,8 @@ public sealed class InExpressValidator : IValidator
     }
 
     // Read an optional integer column; return null if it's missing or NULL.
+    // A value too big for INT (e.g. a BIGINT id) is logged and skipped rather than
+    // allowed to fail the whole scan: it is display/history data, not the verdict.
     private static int? TryGetInt(SqlDataReader reader, string columnName)
     {
         try
@@ -161,6 +180,11 @@ public sealed class InExpressValidator : IValidator
         }
         catch (IndexOutOfRangeException)
         {
+            return null; // the proc doesn't return that column at all
+        }
+        catch (OverflowException)
+        {
+            AppLog.Warn($"InExpress column '{columnName}' is too large for INT; leaving it blank.");
             return null;
         }
     }

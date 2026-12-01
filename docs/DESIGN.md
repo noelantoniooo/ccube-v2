@@ -55,12 +55,32 @@ byte addressing works) and **PUT/GET** communication enabled. S7.NET plus speaks
 
 ## 4. Validation (InExpress)
 
-- One call per scan: `usp_ValidateCase(@Barcode NVARCHAR(50))` → returns `IsValid BIT` (1/0),
-  optionally `ProductName`, `BatchNo`, `Reason` for display/history.
-- Parameterized. Hard timeout ~2 s. Timeout or error → system REJECT (never a silent pass).
-- **The SP is not final.** All the app assumes lives in `Data/InExpressValidator.cs` + the reference
-  script `database/02-inexpress-validate.sql`. When PMI finalizes it, we change those two only.
-- Note: v1 computed validity in the app (counting aggregation rows, hardcoded "50 bundles"). In v2
+- One call per scan: `usp_ValidateCase(@Barcode NVARCHAR(50))` → **one row** with
+  `IsValid BIT` (1 = PASS, 0 = REJECT), plus `Id`, `ProductDescription`, `FaCode` for
+  display and history. Parameterized, hard timeout ~2 s; timeout or error → system REJECT.
+- **The rule lives in the procedure, and the procedure is written**:
+  `docs/inexpress/usp_ValidateCase.sql`. It is built on the real InExpress schema
+  (seen on site) and resolves a case like this:
+
+  ```
+  PLS.PlsEvents          (ParentOrFirstCode = barcode, EventTypeId = 1)
+     -> OrderNumber  ->  intobj.OrderHistory   (OrderNumber, newest OrderVersion)
+     -> ManufacturedProductId -> mda.ManufacturedProducts
+  ```
+
+  | Returned column | Comes from |
+  |---|---|
+  | `Id` | `PlsEvents.OrderNumber` (INT — a case id like `101433487`) |
+  | `ProductDescription` | `ManufacturedProducts.Description` (e.g. `MARLBORO RED 3.5 KS BOX 20`) |
+  | `FaCode` | `ManufacturedProducts.Code` (e.g. `FAD81645.07` — the product's FA article code, as in v1) |
+  | `IsValid` | 1 when that joined record exists, 0 when it does not |
+
+- **"IsValid = 1" is the only pass.** Not found, no row, `NULL`, a missing `IsValid`
+  column, an error or a timeout are all REJECT (fail-safe).
+- Assumptions still to confirm with PMI: `EventTypeId = 1` is the packing event;
+  `OrderNumber` is the join key; newest `OrderVersion` is the right order row; disabled
+  products (`IsDisabled`) and order `State` do not reject a case.
+- v1 computed validity in the app (counting aggregation rows, hardcoded "50 bundles"). In v2
   all that logic moves **into the SP** — the app just asks and obeys.
 
 ## 5. CCube database (history/audit)
@@ -76,7 +96,8 @@ byte addressing works) and **PUT/GET** communication enabled. S7.NET plus speaks
 | `Verdict` | `PASS` / `REJECT` |
 | `ResultCode` | reason name (e.g. `Ok`, `NotValid`, `ScannerNoRead`, `Timeout`, `Error`) |
 | `IsSystemReject` | true when we rejected due to *our* fault (timeout/error), so outages don't hide in the reject rate |
-| `ProductName`, `BatchNo` | optional, from the SP |
+| `InExpressId`, `ProductDescription`, `FaCode` | optional, from the SP |
+| `CasePacker`, `ProductionAt` | parsed from the barcode (display only) |
 | `InExpressMs`, `TotalMs` | timings for monitoring |
 
 Full schema in `database/01-ccube-schema.sql` (idempotent — safe to re-run).
@@ -103,16 +124,19 @@ Full schema in `database/01-ccube-schema.sql` (idempotent — safe to re-run).
   exposes one). The app has no direct scanner link.
 - Surfaced as three LEDs on the run screen with plain-language alarm text.
 
-## 8. Demo mode (run with no hardware)
+## 8. Running with no hardware (Manual Scan)
 
-When `Demo.Enabled = true`, the app uses `DemoPlcLink` (an in-memory fake PLC) instead of
-`S7PlcLink`. A small panel lets you type a barcode and inject a case through the *real* validate →
-result → log path. Turn Demo off at the plant. No mock/test code ships disabled inside the app —
-Demo is a first-class, visible mode.
+There is no Demo mode in this build: `MainForm` always creates the real `S7PlcLink`. Without a
+PLC, use **Manual Scan** on the run screen: it validates and saves a typed/scanned barcode through
+the *same* validate → display → history path and writes nothing to the PLC. It still needs a
+working InExpress connection (and the local `InExpress2` simulation in
+`database/02-inexpress-validate.sql` is enough for that).
 
 ## 9. Open items
 
-- [ ] Final InExpress SP name / params / return shape (PMI).
+- [ ] Confirm the InExpress procedure assumptions with PMI: `EventTypeId = 1`, the
+      `OrderNumber` join, newest `OrderVersion`, and whether `ManufacturedProducts.Code` is the FA
+      code (listed at the bottom of `docs/inexpress/usp_ValidateCase.sql`).
 - [ ] Real PLC DB number + byte offsets + scanner-status bit (PMI / TIA Portal).
 - [ ] Confirm CCube DB instance + connection string (email says it's provisioned).
 - [ ] Barcode format/length rules (v1 used a fixed 40-char layout; confirm for v2 plausibility check).
@@ -120,12 +144,13 @@ Demo is a first-class, visible mode.
 ## 10. Build order (progress)
 
 - [x] Phase 1 — Scaffold + CLAUDE.md + docs
-- [x] Phase 2 — PLC contract + Demo PLC
+- [x] Phase 2 — PLC contract (+ an early in-memory Demo PLC, since removed)
 - [x] Phase 3 — Validation + InExpress (+ logging brought forward)
 - [x] Phase 4 — Scan engine + history
-- [x] Phase 5 — Run screen (MainForm) — **runnable Demo end-to-end**
+- [x] Phase 5 — Run screen (MainForm) — runnable end-to-end (Manual Scan is the no-hardware path)
 - [x] Phase 6 — Settings + admin gate (DPAPI + PBKDF2, read-only→Edit→Save, Test buttons)
-- [x] Phase 7 — Real S7 link (`S7PlcLink` via S7.NET plus; used when Demo is off)
+- [x] Phase 7 — Real S7 link (`S7PlcLink` via S7.NET plus — the only PLC link in this build)
 - [x] Phase 8 — Polish + docs (config guide, shareable design page)
+- [x] Phase 9 — Official InExpress stored procedure against the real schema (`docs/inexpress/usp_ValidateCase.sql`)
 
-**Status: feature-complete for Demo and Live. Pending real-hardware validation at the plant.**
+**Status: feature-complete for live operation. Pending real-hardware validation at the plant.**

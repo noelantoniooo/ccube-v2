@@ -14,8 +14,9 @@
 #     .\scripts\publish.ps1 -SingleFile -Zip
 #         (also zip it into dist\CCube-v2-YYYYMMDD.zip - one file to hand over)
 #
-# Every publish also includes README-FIRST.txt (from docs\QUICK-START.txt) and
-# ccube-schema.sql, so whoever receives the folder knows how to set it up.
+# Every publish also includes README-FIRST.txt (from docs\QUICK-START.txt),
+# ccube-schema.sql, and the InExpress validate procedure (usp_ValidateCase.sql),
+# so whoever receives the folder knows how to set it up.
 # ----------------------------------------------------------------------------
 
 param(
@@ -55,9 +56,13 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
-# Ship the set-up guide and the history-table script alongside the exe.
+# Ship the set-up guide, the history-table script and the InExpress validate
+# procedure alongside the exe, so the whole database side can be set up from
+# the hand-over folder.
 Copy-Item "$root\docs\QUICK-START.txt" "$Output\README-FIRST.txt"
 Copy-Item "$root\database\01-ccube-schema.sql" "$Output\ccube-schema.sql"
+Copy-Item "$root\docs\inexpress\usp_ValidateCase.sql" "$Output\usp_ValidateCase.sql"
+Copy-Item "$root\docs\inexpress\usp_ValidateCase_reference.sql" "$Output\usp_ValidateCase_reference.sql"
 
 Write-Host "`nDone. Deployable app is in:`n  $Output" -ForegroundColor Green
 Write-Host "Copy that whole folder to the plant PC and run CCube.exe." -ForegroundColor Green

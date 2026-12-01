@@ -69,7 +69,7 @@ can be used as soon as the screen opens.
 | **Station ID** | A short name for this station (stored with every scan). |
 | **InExpress → Server / Database** | The plant MES SQL Server and database. |
 | **InExpress → Use Windows login** | Ticked = connect as the Windows user. Unticked = use the SQL username/password. |
-| **InExpress → Validate procedure** | The stored proc to call, default `dbo.usp_ValidateCase`. |
+| **InExpress → Validate procedure** | The stored proc to call, default `dbo.usp_ValidateCase` (we supply it: `docs/inexpress/usp_ValidateCase.sql`). |
 | **InExpress → Timeout** | Max seconds to wait for a validation answer before rejecting. |
 | **C-Cube → Server / Database** | C-Cube's own database, for scan history. Leave blank to skip history. |
 | **PLC → IP / Rack / Slot** | How to reach the Siemens S7-1200. S7-1200 is usually Rack 0, Slot 1. (Admin can edit; every role can view.) |
@@ -79,7 +79,11 @@ can be used as soon as the screen opens.
 
 1. Run the database scripts once:
    - `database/01-ccube-schema.sql` on the **C-Cube** database.
-   - PMI provides the real `usp_ValidateCase` on **InExpress** (see `database/02-inexpress-validate.sql` for the contract).
+   - `docs/inexpress/usp_ValidateCase.sql` on the **InExpress** database (it is written
+     against the real InExpress tables — `PLS.PlsEvents` → `intobj.OrderHistory` →
+     `mda.ManufacturedProducts`), then grant the C-Cube login EXECUTE on it. For a local
+     dry run use `database/02-inexpress-validate.sql`, which builds the same proc on top of
+     a small stand-in for those three tables.
 2. On the plant PC, run `.\scripts\publish.ps1` output (or copy the published folder) and start `CCube.exe`.
 3. Put the real PMFTC AD group names in `AccountGroups` (see above), then restart.
 4. Configuration → sign in as an **Admin** → Edit:

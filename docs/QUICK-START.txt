@@ -63,6 +63,15 @@ REQUIREMENTS
               Id INT, ProductDescription NVARCHAR, FaCode NVARCHAR, IsValid BIT
             IsValid = 1 -> PASS.  Anything else (0, no row, error, timeout
             over the configured seconds) -> REJECT.
+            A missing "IsValid" column is also a REJECT.
+
+    The procedure ships with C-Cube: usp_ValidateCase.sql (it sits beside
+    CCube.exe in the publish folder; the source is docs\inexpress\).
+    Run it on the InExpress database, then let the C-Cube SQL login run it:
+              GRANT EXECUTE ON [dbo].[usp_ValidateCase] TO [<CCube login>];
+    It reads the real InExpress tables PLS.PlsEvents -> intobj.OrderHistory ->
+    mda.ManufacturedProducts and returns the order number as Id, the product
+    description and its FA code, and IsValid = 1 when a matching record exists.
 
   PLC DATA BLOCK  (default DB100)
     In TIA Portal: "Optimized block access" must be OFF on this data block,

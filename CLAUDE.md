@@ -62,9 +62,9 @@ This is a C# rebuild of the original VB.NET app (`C:\Users\Asus\Projects\CCubev1
 | `Core/`      | The logic: `ScanEngine` (the loop), `Validation`, `HealthMonitor`, `Settings*`, `AuthService`, `CredentialProtector`, `ConnectionTester`, `AppLog`.                                                                                                                                                  |
 | `Data/`      | SQL seams: `IValidator`+`InExpressValidator` (the validate SP call → `CaseResult`), `IHistorySink` with `SqlHistoryRepository` (INSERT ScanHistory), `CsvHistoryRepository` (daily CSV backup) and `CompositeHistorySink` (writes to both at once).                                                  |
 | `Models/`    | Small data holders like `ScanRecord`.                                                                                                                                                                                                                                                                |
-| `database/`  | `01-ccube-schema.sql` (creates/drops `dbo.ScanHistory`; run only on a new/empty DB) and `02-inexpress-validate.sql` (dummy `InExpress2` proc for local testing).                                                                                                                                     |
+| `database/`  | `01-ccube-schema.sql` (creates/drops `dbo.ScanHistory`; run only on a new/empty DB) and `02-inexpress-validate.sql` (local `InExpress2` simulation: the three real InExpress tables + the real `usp_ValidateCase`).                                                                                                                        |
 | `scripts/`   | `build.ps1`, `start.ps1`, `publish.ps1`, `watch-log.ps1`, `clear-history.ps1`.                                                                                                                                                                                                                       |
-| `docs/`      | `DESIGN.md` (living spec), `CODE-TOUR.md` (file-by-file guide), `CONFIGURATION.md`, `HOW-TO-BUILD-RUN-DEBUG.md`, `QUICK-START.txt` (client set-up guide, shipped as README-FIRST.txt in every publish), `inexpress/` (the PMI contract + reference SQL), and the Project Overview `.docx` hand-outs. |
+| `docs/`      | `DESIGN.md` (living spec), `CODE-TOUR.md` (file-by-file guide), `CONFIGURATION.md`, `HOW-TO-BUILD-RUN-DEBUG.md`, `QUICK-START.txt` (client set-up guide, shipped as README-FIRST.txt in every publish), `inexpress/` (the official `usp_ValidateCase.sql` proc + the generic contract/reference SQL), and the Project Overview `.docx` hand-outs. |
 
 ## The scan loop (the heart of the app)
 
@@ -75,7 +75,7 @@ This is a C# rebuild of the original VB.NET app (`C:\Users\Asus\Projects\CCubev1
 3. Scanner no-read or implausible barcode → REJECT immediately (no DB call).
 4. Otherwise call `InExpressValidator` → the validate proc returns one row:
    `Id, ProductDescription, FaCode, IsValid`. `IsValid=1` → PASS, `0` → REJECT. Hard ~2 s
-   timeout; any error/timeout ⇒ REJECT (fail-safe).
+   timeout; any error/timeout ⇒ REJECT (fail-safe). A missing `IsValid` column also ⇒ REJECT.
 5. Write the result to the PLC, echoing `AckSeqNo` **last** so the PLC knows the answer is ready.
 6. Build the `ScanRecord`: the InExpress fields above **plus** two fields parsed from the
    barcode client-side for display only — **Case Packer #** and **Production Date/Time**
@@ -113,10 +113,11 @@ violate the fail-safe rule (it's an explicit config, not silence). It's checked 
 Or in **Visual Studio 2022**: open `CCube.slnx`, press **F5**. (Visual Studio is recommended for the
 WinForms drag-and-drop designer; VS Code works too but has no visual designer.)
 
-`publish.ps1` always copies `docs\QUICK-START.txt` to `README-FIRST.txt` and
-`database\01-ccube-schema.sql` to `ccube-schema.sql` beside the exe; `-Zip` writes the hand-over
-zip to `dist\` (git-ignored). The publish output is **self-contained win-x64**, so the plant PC
-needs no .NET, Visual Studio, or SQL client installed.
+`publish.ps1` always copies `docs\QUICK-START.txt` to `README-FIRST.txt`,
+`database\01-ccube-schema.sql` to `ccube-schema.sql`, and the InExpress procedure to
+`usp_ValidateCase.sql` (+ `usp_ValidateCase_reference.sql`) beside the exe; `-Zip` writes the
+hand-over zip to `dist\` (git-ignored). The publish output is **self-contained win-x64**, so the
+plant PC needs no .NET, Visual Studio, or SQL client installed.
 
 To test without a PLC, use **Manual Scan**: it validates and saves through the same path as a
 case but sends nothing to the PLC. It still needs a working InExpress connection.
@@ -145,13 +146,17 @@ case but sends nothing to the PLC. It still needs a working InExpress connection
 
 ## Integration items still open (confirm before plant deployment)
 
-- **InExpress stored proc** is not final. PMI's contract: `usp_ValidateCase(@Barcode)` returns
-  ONE row `Id INT, ProductDescription NVARCHAR, FaCode NVARCHAR, IsValid BIT`. This is isolated
-  in `Data/InExpressValidator.cs`; the local dummy (`database/02-inexpress-validate.sql`, a seeded
-  `dbo.CaseData` table) simulates it. Confirm the final name/params/columns with PMI.
-- **Missing `IsValid` column risk** — `InExpressValidator` falls back to the first returned column
-  when no `IsValid` column exists. If a renamed pass/fail column comes back with `Id` first, that
-  could be misread as a PASS. Proposed fix: treat a missing `IsValid` column as REJECT.
+- **InExpress stored proc is written** — `docs/inexpress/usp_ValidateCase.sql` (official, deploy this)
+  and `database/02-inexpress-validate.sql` (same body on a local stand-in of the real tables). Contract:
+  `usp_ValidateCase(@Barcode NVARCHAR(50))` returns ONE row
+  `Id INT, ProductDescription NVARCHAR, FaCode NVARCHAR, IsValid BIT`. Built on the real schema seen
+  on site: `PLS.PlsEvents` (`ParentOrFirstCode` = barcode, `EventTypeId = 1`) → `intobj.OrderHistory`
+  (`OrderNumber`, newest `OrderVersion`) → `mda.ManufacturedProducts`. `Id` = `PlsEvents.OrderNumber`,
+  `ProductDescription`/`FaCode` = `ManufacturedProducts.Description`/`.Code`, `IsValid` = 1 when that
+  joined record exists. **Assumptions to confirm with PMI**: `EventTypeId = 1` is the packing event;
+  `OrderNumber` is the join key; newest `OrderVersion` wins; `IsDisabled`/`State` do not reject a case.
+- **Missing `IsValid` column** is now a REJECT: `InExpressValidator` reads the column by name and never
+  falls back to another column.
 - **PLC data-block number + byte offsets** live in `Plc/Db100Layout.cs`; confirm against the real
   TIA Portal program. The DB must have "optimized block access" **off** and PUT/GET enabled.
 - **Connection strings / PLC IP / station id** are configured per-machine in `settings.json` — no
@@ -160,10 +165,13 @@ case but sends nothing to the PLC. It still needs a working InExpress connection
   1-based chars): **Case Packer #** = chars 33-34; **Production Date/Time** = year 23-24,
   month 25-26, day 27-28, hour 35-36, min 37-38, sec 39-40. These feed display/history only,
   never the verdict. Confirm the real positions with PMI; they return null for a short/garbled
-  barcode so the grid shows a blank cell instead of a wrong value.
-- **Local test databases**: `localhost\SQLEXPRESS`, `InExpress2` (dummy `dbo.CaseData` + the
-  dummy `usp_ValidateCase`) and `CCube2` (`dbo.ScanHistory`). Recreate/refresh them by running
-  `database/02-inexpress-validate.sql` and `database/01-ccube-schema.sql`.
+  barcode so the grid shows a blank cell instead of a wrong value. NB: the real 40-char barcode seen
+  on site (`010541070651885620891126112010MB34085922`) does not yield a sensible date with these
+  positions, so this is the most likely thing still to be wrong.
+- **Local test databases**: `localhost\SQLEXPRESS`, `InExpress2` (`PLS.PlsEvents`,
+  `intobj.OrderHistory`, `mda.ManufacturedProducts` + the real `usp_ValidateCase`) and `CCube2`
+  (`dbo.ScanHistory`). Recreate/refresh them by running `database/02-inexpress-validate.sql` and
+  `database/01-ccube-schema.sql`.
 - **CSV history backup** is written to `AppSettings.HistoryCsvFolder` (default `C:\CCube\History`),
   one file per day under a `yyyy-MM` subfolder. It runs alongside the DB save, not instead of it.
 

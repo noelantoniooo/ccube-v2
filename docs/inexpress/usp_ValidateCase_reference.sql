@@ -1,10 +1,17 @@
 /* ============================================================================
-   C-Cube v2  -  InExpress validation stored procedure: REFERENCE + EXAMPLES
+   C-Cube v2  -  InExpress validation stored procedure: CONTRACT + EXAMPLES
    ----------------------------------------------------------------------------
    PURPOSE
      C-Cube asks InExpress "is this case valid?" by calling ONE stored procedure
      per scanned case. This file shows the exact shape that procedure must have,
      with a runnable example and the results C-Cube expects.
+
+   >>> THE OFFICIAL PROCEDURE IS IN usp_ValidateCase.sql <<<
+     That file is written against the real InExpress schema
+     (PLS.PlsEvents -> intobj.OrderHistory -> mda.ManufacturedProducts) and is
+     what gets deployed at the plant. THIS file is the generic contract, plus a
+     self-contained example that runs on ANY database (no real tables needed) and
+     a template for a completely different implementation.
 
    SAFE TO RUN
      This script only creates/drops a procedure called
@@ -19,7 +26,7 @@
      Output  : the FIRST result set must contain at least ONE row with these
                columns (matched by NAME, case-insensitive; order doesn't matter):
 
-                 Id                  INT       case id in InExpress   (may be NULL)
+                 Id                  INT       order number / case id  (may be NULL)
                  ProductDescription  NVARCHAR  product description    (may be NULL)
                  FaCode              NVARCHAR  FA code                (may be NULL)
                  IsValid             BIT       1 = PASS, 0 = REJECT   (REQUIRED)
@@ -31,13 +38,15 @@
      IsValid = 1                          -> PASS (case kept)
      IsValid = 0 or NULL                  -> REJECT  (reason: NotValid)
      No row returned                      -> REJECT  (reason: NotValid)
+     No column named IsValid              -> REJECT  (reason: NotValid)
      SQL error / proc missing / bad perms -> REJECT  (reason: Error)
      Slower than the timeout              -> REJECT  (reason: Timeout)
 
    RULES OF THUMB FOR YOUR PROCEDURE
      * Use SET NOCOUNT ON.
      * Return the answer as the FIRST result set - no debug SELECTs before it.
-     * The column MUST be called IsValid. (See the warning in the guide.)
+     * The column MUST be called IsValid. A procedure without it rejects every
+       case (C-Cube never guesses by column position).
      * Id must fit in an INT.
      * Do not use output parameters or RETURN values for the result - C-Cube
        only reads the result set.
@@ -51,6 +60,8 @@ GO
    1. RUNNABLE EXAMPLE
       Uses a small built-in list of sample cases instead of real InExpress
       tables, so you can run it anywhere and see the exact output shape.
+      The barcodes below are DEMO DATA for this example only - they are not real
+      cases, so running them on the real InExpress database returns IsValid = 0.
    --------------------------------------------------------------------------- */
 CREATE OR ALTER PROCEDURE dbo.usp_ValidateCase_Example
     @Barcode NVARCHAR(50)
@@ -113,29 +124,29 @@ EXEC dbo.usp_ValidateCase_Example @Barcode = N'999999999999999999999999999999999
 GO
 
 /* ---------------------------------------------------------------------------
-   3. TEMPLATE FOR YOUR REAL PROCEDURE
-      Copy, rename, and replace the placeholders with your own InExpress logic.
-      Then put its name in C-Cube > Configuration > "Validate procedure".
-   ---------------------------------------------------------------------------
+   3. TEMPLATE FOR A DIFFERENT PROCEDURE  (just text - nothing to run here)
+      The official one is usp_ValidateCase.sql (real InExpress tables). Use this
+      shape only if you must write a different procedure: copy it, rename it, put
+      your own logic in place of the placeholders, and then put its name in
+      C-Cube > Configuration > "Validate procedure".
 
-CREATE OR ALTER PROCEDURE dbo.usp_ValidateCase
-    @Barcode NVARCHAR(50)                  -- name must be exactly @Barcode
-AS
-BEGIN
-    SET NOCOUNT ON;
+    CREATE OR ALTER PROCEDURE dbo.usp_ValidateCase_MyOwn
+        @Barcode NVARCHAR(50)                  -- name must be exactly @Barcode
+    AS
+    BEGIN
+        SET NOCOUNT ON;
 
-    -- 1. Your checks for @Barcode go here (aggregation, compliance, etc.).
-    --    Work out: the case id, product description, FA code, and pass/fail.
+        -- 1. Your checks for @Barcode go here (aggregation, compliance, etc.).
+        --    Work out: the order/case id, product description, FA code, pass/fail.
 
-    -- 2. Return EXACTLY ONE row, as the FIRST result set:
-    SELECT
-        <case id or NULL>               AS Id,                  -- INT
-        <product description or NULL>   AS ProductDescription,  -- text
-        <FA code or NULL>               AS FaCode,              -- text
-        CAST(<1 or 0> AS BIT)           AS IsValid;             -- 1 = PASS, 0 = REJECT
-END
-GO
---------------------------------------------------------------------------- */
+        -- 2. Return EXACTLY ONE row, as the FIRST result set:
+        SELECT
+            <case id or NULL>               AS Id,                  -- INT
+            <product description or NULL>   AS ProductDescription,  -- text
+            <FA code or NULL>               AS FaCode,              -- text
+            CAST(<1 or 0> AS BIT)           AS IsValid;             -- 1 = PASS, 0 = REJECT
+    END
+   --------------------------------------------------------------------------- */
 
 /* ---------------------------------------------------------------------------
    4. CLEAN UP the example when you're done (optional)

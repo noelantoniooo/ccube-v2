@@ -71,11 +71,11 @@ type to the front. `void` as the return type means "returns nothing".
 - **`_underscore` names** (`_plc`, `_running`) — just a **naming convention** for a
   private field of the class (not a keyword). It visually separates fields from
   local variables and parameters.
-- **`?` after a type** — "this can be **null** (missing/empty)." `string? ProductName`
+- **`?` after a type** — "this can be **null** (missing/empty)." `string? FaCode`
   may be null; plain `string` is expected to always have a value.
-- **`?.` (null-safe dot)** — `info?.ProductName`: if `info` is null, the whole
+- **`?.` (null-safe dot)** — `info?.FaCode`: if `info` is null, the whole
   expression is null instead of crashing. Pairs with `??` ("use this if null"):
-  `record.ProductName ?? DBNull.Value`.
+  `record.FaCode ?? DBNull.Value`.
 - **`=>` has two uses:**
   - a **lambda** (a mini inline function): `() => _history.Save(record)` = "a
     function that takes no args and saves the record."
@@ -450,11 +450,17 @@ use that database at all.
 **What it is:** the clerk that asks the plant "is this case valid?". It opens a
 connection, calls **one stored procedure** (`dbo.usp_ValidateCase`) with the
 barcode as a **parameter**, reads back one row, and returns `CaseResult`
-(valid + optional ProductName/BatchNo/Reason).
+(valid + `Id`, `ProductDescription`, `FaCode`).
 
 **This is the single most important file for the "switch to the real DB"
 question** — see §5. It is intentionally the *only* file in the whole app that
 knows the procedure name and shape.
+
+**Two fail-safe rules live here:**
+- No row, `IsValid` NULL, or `IsValid = 0` → REJECT.
+- **No `IsValid` column at all → REJECT.** (It reads the column *by name*; it
+  never falls back to "the first column", because a case id read as a verdict
+  would be a false PASS.)
 
 **How to debug it:** it logs the barcode and the VALID/INVALID answer for every
 call. If validation looks wrong, this log line vs. what you get running the proc
@@ -584,7 +590,7 @@ design funnels every database touch through just a few places.
 
 | # | Where | File | What it runs | Owned by |
 |---|-------|------|--------------|----------|
-| 1 | **InExpress** (validate) | `Data/InExpressValidator.cs` | `EXEC dbo.usp_ValidateCase @Barcode` | **PMI/plant DBA writes the proc** |
+| 1 | **InExpress** (validate) | `Data/InExpressValidator.cs` | `EXEC dbo.usp_ValidateCase @Barcode` | **we wrote it** — `docs/inexpress/usp_ValidateCase.sql` |
 | 2 | **InExpress** (health ping) | `Data/InExpressValidator.cs` | `SELECT 1` | trivial, leave it |
 | 3 | **CCube** (history insert) | `Data/SqlHistoryRepository.cs` | `INSERT INTO dbo.ScanHistory (...)` | **you own this table** |
 
@@ -595,22 +601,34 @@ That's it. There is no other SQL anywhere in the app.
 **For InExpress: essentially yes.** The plant's real "is this case valid?" logic
 lives *inside* `usp_ValidateCase` on the InExpress server — that was the boss's
 whole point (move the rules into the database). The app doesn't count bundles or
-apply rules; it just calls the proc and trusts the answer. When PMI gives you the
-real InExpress server, you change **connection details only** (in `settings.json`,
-no recompile). You'd touch `InExpressValidator.cs` **only if** the real proc has a
-different **name, parameters, or result columns** than our assumed contract:
+apply rules; it just calls the proc and trusts the answer.
+
+**The proc is now written**, against the real schema: `docs/inexpress/usp_ValidateCase.sql`.
+A case is resolved by barcode through three real InExpress tables:
 
 ```
-EXEC dbo.usp_ValidateCase @Barcode = '...'
-  → returns ONE row with an IsValid bit (1=pass/0=reject),
-    optionally ProductName / BatchNo / Reason columns.
+PLS.PlsEvents (ParentOrFirstCode = barcode, EventTypeId = 1)
+   -> OrderNumber        -> intobj.OrderHistory (newest OrderVersion)
+   -> ManufacturedProductId -> mda.ManufacturedProducts
 ```
 
-If PMI's proc matches that shape, **zero code changes** — just point the connection
-string at the real server. If it differs (say it's `dbo.CheckCase @Code` returning
-a column named `Result`), you edit that *one file* and nothing else. The proc name
-is even configurable in settings (`InExpress.ProcName`), so a pure rename needs no
-code change at all.
+and comes back as one row:
+
+```
+EXEC dbo.usp_ValidateCase @Barcode = '010541070651885620891126112010MB34085922'
+  -> Id = 101433487                          (PlsEvents.OrderNumber)
+     ProductDescription = 'MARLBORO RED 3.5 KS BOX 20'   (ManufacturedProducts.Description)
+     FaCode = 'FAD81645.07'                  (ManufacturedProducts.Code)
+     IsValid = 1
+```
+
+No match at all → one row with `IsValid = 0` and empty details. Moving from the
+laptop to the plant is then **connection details only** (in `settings.json`, no
+recompile). You'd touch `InExpressValidator.cs` **only if** the proc ends up with
+a different **name, parameters, or result columns** than that shape (e.g. PMI
+renames it `dbo.CheckCase @Code` returning a column called `Result`). The proc
+name is even configurable in settings (`InExpress.ProcName`), so a pure rename
+needs no code change at all.
 
 **For CCube history: it's a table you own, not a proc.** The `INSERT` in
 `SqlHistoryRepository.cs` must match the columns of the real `ScanHistory` table.
@@ -618,14 +636,18 @@ Create the real table from `database/01-ccube-schema.sql` (it's the source of
 truth) and the INSERT already matches. If the plant's DBA insists on different
 column names, update the `InsertSql` string in that one file to match. *(This is
 the bug we hit locally: the test DB had an older table with `BatchNumber` /
-`InExpressLatencyMs` / `TotalLatencyMs`; the app inserts `BatchNo` / `InExpressMs`
-/ `TotalMs`. Fix = recreate the table from the schema script, which we did.)*
+`InExpressLatencyMs` / `TotalLatencyMs`, while the app inserts `Barcode`,
+`InExpressMs`, `TotalMs` and the InExpress fields `InExpressId` /
+`ProductDescription` / `FaCode`. Fix = recreate the table from the schema
+script, which we did.)*
 
 ### The step-by-step "go live" checklist
 
-1. **Get the real `usp_ValidateCase`** (or its real name/shape) from PMI. Confirm
-   it matches the contract above; if not, adjust `Data/InExpressValidator.cs`
-   (and/or set `InExpress.ProcName` in settings for a rename).
+1. **Deploy `usp_ValidateCase`** on the real InExpress server from
+   `docs/inexpress/usp_ValidateCase.sql`, and give the C-Cube login EXECUTE on it.
+   Run its PART 4 test call with a real barcode and confirm `IsValid = 1` *before*
+   pointing the app at the plant. If PMI's own proc differs from the contract,
+   adjust `Data/InExpressValidator.cs` (and/or set `InExpress.ProcName`).
 2. **Create the CCube `ScanHistory` table** on the real CCube server by running
    `database/01-ccube-schema.sql`. Don't hand-edit an old table — run the script.
 3. **Open Settings in the app** (sign in with your AD account), fill in:
@@ -644,9 +666,11 @@ differs. Everything else is configuration + SQL scripts.
 
 - **`01-ccube-schema.sql`** — creates `dbo.ScanHistory` (+ index). Idempotent; the
   source of truth for the history table's columns.
-- **`02-inexpress-validate.sql`** — a **reference stub** of `usp_ValidateCase` so
-  you can run locally. The *real* one lives on the plant's InExpress server and is
-  PMI's to write; ours is just a stand-in for testing.
+- **`02-inexpress-validate.sql`** — the **local InExpress simulation** for `InExpress2`:
+  it creates the three real tables (`PLS.PlsEvents`, `intobj.OrderHistory`,
+  `mda.ManufacturedProducts`), seeds them with the barcode/product photographed on
+  site, installs `dbo.usp_ValidateCase` with the *same body* as the official proc,
+  and runs four test calls. Re-run it any time to reset the test data.
 
 ---
 

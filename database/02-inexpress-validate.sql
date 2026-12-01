@@ -1,104 +1,183 @@
 /* ============================================================================
    02-inexpress-validate.sql
    ----------------------------------------------------------------------------
-   DUMMY InExpress simulation for local development/testing (database: InExpress2).
+   LOCAL InExpress SIMULATION for development/testing (database: InExpress2).
 
-   >>> This whole script is a PLACEHOLDER. PMI owns the real InExpress. <<<
-   The boss's instruction: the C-Cube app passes ONLY the barcode; InExpress does
-   all the work and returns a small, fixed answer.
+   >>> This is a stand-in for the plant. PMI owns the real InExpress. <<<
+   It is built to match the real schema we saw on site, so the procedure we
+   develop and test here is the SAME procedure that goes to the plant:
 
-   The CONTRACT the C-Cube app depends on (keep this stable - this is what PMI
-   must match):
+       [PLS].[PlsEvents]              packing events (one per case)
+       [intobj].[OrderHistory]        the production order
+       [mda].[ManufacturedProducts]   the product master
 
-       EXEC dbo.usp_ValidateCase @Barcode = '<the case barcode>';
+   The real thing is documented, with the reasoning, in
+   docs/inexpress/usp_ValidateCase.sql - the procedure body below must stay
+   identical to the one in that file.
 
-   must return exactly ONE row with these columns:
-       Id                 INT           the InExpress row id for this case   [nullable]
-       ProductDescription NVARCHAR      product description (for display + history)
-       FaCode             NVARCHAR      FA code             (for display + history)
-       IsValid            BIT           1 = valid (PASS), 0 = invalid (REJECT) [required]
+   WHAT THIS SCRIPT DOES (safe to re-run on a TEST database only)
+     1. Drops the older stand-ins (dbo.CaseData etc.) from earlier experiments.
+     2. Creates the three InExpress tables with the real names and a few of the
+        real columns.
+     3. Seeds them with the rows photographed on site, plus a few variants.
+     4. Creates dbo.usp_ValidateCase with the real logic.
+     5. Runs four test calls and shows what the app will get back.
 
-   Anything else (a missing row, an error, a timeout) makes the app REJECT the
-   case - silence is never a PASS. Column names are matched case-insensitively.
-
-   HOW TO RUN: connect to the InExpress2 test database and run this whole script.
-   It (1) removes leftover objects from earlier experiments, (2) creates a small
-   seeded dbo.CaseData table so scans return realistic data, and (3) creates the
-   dummy usp_ValidateCase that looks a barcode up in that table.
+   HOW TO RUN: connect to the InExpress2 test database in SSMS and run this
+   whole script (F5).
    ============================================================================ */
 
 SET NOCOUNT ON;
 GO
 
-/* ---- 1. Remove leftover objects from earlier compliance-cache experiments --- */
+/* ---- 1. Remove leftovers from earlier experiments -------------------------- */
 IF OBJECT_ID('FS.GetLastShippingCaseComplianceStatuses', 'P') IS NOT NULL
     DROP PROCEDURE FS.GetLastShippingCaseComplianceStatuses;
 IF OBJECT_ID('intobj.ConsolidatedHierarchies', 'U') IS NOT NULL
     DROP TABLE intobj.ConsolidatedHierarchies;
 IF OBJECT_ID('intobj.ConsolidatedHierarchiesArchive', 'U') IS NOT NULL
     DROP TABLE intobj.ConsolidatedHierarchiesArchive;
-GO
-
-/* ---- 2. The dummy "known cases" table -------------------------------------- */
 IF OBJECT_ID('dbo.CaseData', 'U') IS NOT NULL
-    DROP TABLE dbo.CaseData;
+    DROP TABLE dbo.CaseData;               -- the old fake table (no longer used)
 GO
 
-CREATE TABLE dbo.CaseData
+/* ---- 2. The three InExpress tables (only the columns we read) -------------- */
+IF SCHEMA_ID('PLS') IS NULL EXEC ('CREATE SCHEMA PLS');
+IF SCHEMA_ID('intobj') IS NULL EXEC ('CREATE SCHEMA intobj');
+IF SCHEMA_ID('mda') IS NULL EXEC ('CREATE SCHEMA mda');
+GO
+
+IF OBJECT_ID('PLS.PlsEvents', 'U') IS NOT NULL
+    DROP TABLE PLS.PlsEvents;
+IF OBJECT_ID('intobj.OrderHistory', 'U') IS NOT NULL
+    DROP TABLE intobj.OrderHistory;
+IF OBJECT_ID('mda.ManufacturedProducts', 'U') IS NOT NULL
+    DROP TABLE mda.ManufacturedProducts;
+GO
+
+/* The product master. Code is the "FA code" the app shows; Description is what
+   it shows next to it. */
+CREATE TABLE [mda].[ManufacturedProducts]
 (
-    Id                 INT IDENTITY(1001,1) NOT NULL
-        CONSTRAINT PK_CaseData PRIMARY KEY,
-    Barcode            NVARCHAR(50)  NOT NULL
-        CONSTRAINT UQ_CaseData_Barcode UNIQUE,
-    ProductDescription NVARCHAR(100) NOT NULL,
-    FaCode             NVARCHAR(30)  NOT NULL,
-    IsValid            BIT           NOT NULL
+    Id          INT           NOT NULL CONSTRAINT PK_ManufacturedProducts PRIMARY KEY,
+    Code        NVARCHAR(30)  NOT NULL,      -- e.g. 'FAD81645.07'  (the FA code)
+    Description NVARCHAR(100) NOT NULL,      -- e.g. 'MARLBORO RED 3.5 KS BOX 20'
+    IsDisabled  BIT           NOT NULL CONSTRAINT DF_ManufacturedProducts_IsDisabled DEFAULT (0)
 );
 GO
 
-/* Seeded 40-character barcodes. The field positions match v1's CBL layout so the
-   app's client-side parse produces sensible values:
-       chars 23-24 = year (yy), 25-26 = month, 27-28 = day
-       chars 33-34 = case-packer (machine) number
-       chars 35-36 = hour, 37-38 = minute, 39-40 = second
-   e.g. '...250921...07 1430 05' -> CP 07, produced 2025-09-21 14:30:05.          */
-INSERT INTO dbo.CaseData (Barcode, ProductDescription, FaCode, IsValid) VALUES
-    ('0110461200000001000001250921000007143005', 'Marlboro Red KS 20s',    '10461200', 1),
-    ('0110461200000002000002250921000012150522', 'Marlboro Gold KS 20s',   '10461201', 1),
-    ('0110461200000003000003250920000007221240', 'Philip Morris Blue 20s', '10461202', 1),
-    ('0110461200000004000004250921000012034711', 'Marlboro Red KS 20s',    '10461200', 0),
-    ('0110461200000005000005250921000003093000', 'Fortune Red 20s',        '10461205', 1);
+/* The production order: ties an order number to the product it was made for.
+   OrderVersion exists because one order number can be revised. */
+CREATE TABLE [intobj].[OrderHistory]
+(
+    Id                   INT NOT NULL IDENTITY(1,1) CONSTRAINT PK_OrderHistory PRIMARY KEY,
+    OrderNumber          INT NOT NULL,
+    OrderVersion         INT NOT NULL CONSTRAINT DF_OrderHistory_OrderVersion DEFAULT (1),
+    ProductionCenterId   INT NOT NULL,
+    ProductionLineId     INT NOT NULL,       -- 800014 on site (NOT the FA code)
+    ManufacturedProductId INT NOT NULL,      -- -> mda.ManufacturedProducts.Id
+    MarketId             INT NOT NULL,
+    [State]              INT NOT NULL
+);
+GO
+CREATE INDEX IX_OrderHistory_OrderNumber ON [intobj].[OrderHistory] (OrderNumber);
 GO
 
-PRINT 'Created and seeded dbo.CaseData (5 dummy cases).';
+/* The packing events. ParentOrFirstCode holds the case barcode we scan; the
+   EventTypeId we care about is 1. */
+CREATE TABLE [PLS].[PlsEvents]
+(
+    EventId           BIGINT      NOT NULL CONSTRAINT PK_PlsEvents PRIMARY KEY,
+    EventTypeId       INT         NOT NULL,
+    ParentOrFirstCode NVARCHAR(50) NOT NULL, -- the case barcode
+    OrderNumber       INT         NOT NULL   -- -> intobj.OrderHistory.OrderNumber
+);
+GO
+CREATE INDEX IX_PlsEvents_ParentOrFirstCode
+    ON [PLS].[PlsEvents] (ParentOrFirstCode, EventTypeId);
 GO
 
-/* ---- 3. The dummy validate proc -------------------------------------------- */
-CREATE OR ALTER PROCEDURE dbo.usp_ValidateCase
-    @Barcode NVARCHAR(50)
+/* ---- 3. Seed data that mirrors the real rows seen on site ------------------ */
+INSERT INTO [mda].[ManufacturedProducts] (Id, Code, Description, IsDisabled) VALUES
+    (400174, N'FAD81645.07', N'MARLBORO RED 3.5 KS BOX 20',       0),
+    (400175, N'FAD81645.08', N'MARLBORO GOLD 3.5 KS BOX 20',      0),
+    (400176, N'FAD81645.09', N'MARLBORO ICE BLAST 3.5 KS BOX 20', 0);
+GO
+
+INSERT INTO [intobj].[OrderHistory]
+    (OrderNumber, OrderVersion, ProductionCenterId, ProductionLineId, ManufacturedProductId, MarketId, [State]) VALUES
+    (101433487, 1, 700001, 800014, 400174, 500001, 0),   -- the real case from site
+    (101433488, 1, 700001, 800014, 400175, 500001, 0),
+    (101433490, 1, 700001, 800014, 400175, 500001, 0),   -- older version of the next order
+    (101433491, 2, 700001, 800014, 400176, 500001, 0);   -- newer version wins
+GO
+
+INSERT INTO [PLS].[PlsEvents] (EventId, EventTypeId, ParentOrFirstCode, OrderNumber) VALUES
+    -- the real barcode photographed on site
+    (500000000044614541, 1, N'010541070651885620891126112010MB34085922', 101433487),
+    -- another good case
+    (500000000044614550, 1, N'010541070651885620891126112010MB34085923', 101433488),
+    -- exists, but only as a DIFFERENT event type -> must be INVALID
+    (500000000044614555, 2, N'010541070651885620891126112010MB34085924', 101433488),
+    -- two packing events: the newest one (higher EventId) must win
+    (500000000044614600, 1, N'010541070651885620891126112010MB34085925', 101433490),
+    (500000000044614601, 1, N'010541070651885620891126112010MB34085925', 101433491);
+GO
+
+PRINT 'Created and seeded PLS.PlsEvents, intobj.OrderHistory, mda.ManufacturedProducts.';
+GO
+
+/* ---- 4. The validate procedure (same body as docs/inexpress/usp_ValidateCase.sql) -- */
+CREATE OR ALTER PROCEDURE [dbo].[usp_ValidateCase]
+    @Barcode NVARCHAR(50)              -- the case barcode as scanned; must be named @Barcode
 AS
 BEGIN
     SET NOCOUNT ON;
 
-    /* Known barcode -> return its real row. */
-    IF EXISTS (SELECT 1 FROM dbo.CaseData WHERE Barcode = @Barcode)
-    BEGIN
-        SELECT Id, ProductDescription, FaCode, IsValid
-        FROM   dbo.CaseData
-        WHERE  Barcode = @Barcode;
-        RETURN;
-    END
+    DECLARE @CaseEventTypeId INT = 1;  -- 1 = the packing event that carries the case barcode
 
-    /* Unknown barcode -> NOT valid. A case InExpress doesn't recognise must be
-       REJECTED (fail-safe), exactly as PMI's real proc would. We still return the
-       one-row shape the app expects, just with no product data and IsValid = 0. */
-    SELECT
-        CAST(NULL AS INT)            AS Id,
-        CAST(NULL AS NVARCHAR(100))  AS ProductDescription,
-        CAST(NULL AS NVARCHAR(30))   AS FaCode,
-        CAST(0 AS BIT)               AS IsValid;
+    SELECT TOP (1)
+        p.[OrderNumber]        AS Id,
+        m.[Description]        AS ProductDescription,
+        m.[Code]               AS FaCode,
+        CAST(1 AS BIT)         AS IsValid
+    FROM [PLS].[PlsEvents] AS p
+    CROSS APPLY
+    (
+        SELECT TOP (1) o.[ManufacturedProductId]
+        FROM [intobj].[OrderHistory] AS o
+        WHERE o.[OrderNumber] = p.[OrderNumber]
+        ORDER BY o.[OrderVersion] DESC, o.[Id] DESC
+    ) AS o
+    INNER JOIN [mda].[ManufacturedProducts] AS m
+            ON m.[Id] = o.[ManufacturedProductId]
+    WHERE p.[ParentOrFirstCode] = @Barcode
+      AND p.[EventTypeId]       = @CaseEventTypeId
+    ORDER BY p.[EventId] DESC;
+
+    IF @@ROWCOUNT = 0
+    BEGIN
+        SELECT CAST(NULL AS INT)           AS Id,
+               CAST(NULL AS NVARCHAR(200)) AS ProductDescription,
+               CAST(NULL AS NVARCHAR(60))  AS FaCode,
+               CAST(0 AS BIT)              AS IsValid;
+    END
 END
 GO
 
-PRINT 'Created/updated dbo.usp_ValidateCase (dummy simulation).';
+PRINT 'Created/updated dbo.usp_ValidateCase.';
+GO
+
+/* ---- 5. The three test calls ---------------------------------------------- */
+PRINT '--- Known good case (expect IsValid = 1, Id 101433487, FAD81645.07)';
+EXEC [dbo].[usp_ValidateCase] @Barcode = N'010541070651885620891126112010MB34085922';
+
+PRINT '--- Only another event type exists (expect IsValid = 0)';
+EXEC [dbo].[usp_ValidateCase] @Barcode = N'010541070651885620891126112010MB34085924';
+
+PRINT '--- Two events, newest wins (expect IsValid = 1, Id 101433491, FAD81645.09)';
+EXEC [dbo].[usp_ValidateCase] @Barcode = N'010541070651885620891126112010MB34085925';
+
+PRINT '--- Unknown barcode (expect IsValid = 0, all details NULL)';
+EXEC [dbo].[usp_ValidateCase] @Barcode = N'0000000000000000000000000000000000000000';
 GO
