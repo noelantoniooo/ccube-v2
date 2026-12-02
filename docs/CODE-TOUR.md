@@ -653,9 +653,9 @@ script, which we did.)*
 
 1. **Deploy `usp_ValidateCase`** on the real InExpress server from
    `docs/inexpress/usp_ValidateCase.sql`, and give the C-Cube login EXECUTE on it.
-   Run its PART 4 test call with a real barcode and confirm `IsValid = 1` *before*
-   pointing the app at the plant. If PMI's own proc differs from the contract,
-   adjust `Data/InExpressValidator.cs` (and/or set `InExpress.ProcName`).
+   Test it with a real barcode and confirm `IsValid = 1` *before* pointing the app
+   at the plant. If PMI's own proc differs from the contract, adjust
+   `Data/InExpressValidator.cs` (and/or set `InExpress.ProcName`).
 2. **Create the CCube `ScanHistory` table** on the real CCube server by running
    `database/01-ccube-schema.sql`. Don't hand-edit an old table — run the script.
 3. **Open Settings in the app** (sign in with your AD account), fill in:

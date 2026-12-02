@@ -146,7 +146,8 @@ working InExpress connection (and the local `InExpress2` simulation in
 - [x] InExpress procedure assumptions confirmed with PMI (2026-12-02): `EventTypeId = 1`,
       the `OrderNumber` join, newest `OrderVersion`, newest `EventId`, and
       `ManufacturedProducts.Code` as the FA code. `IsDisabled`/`State` left out "for now".
-      No procedure change was needed (see `docs/inexpress/usp_ValidateCase.sql`, PART 6).
+      No procedure change was needed (the assumptions are recorded in this file
+      and in `CLAUDE.md`).
 - [ ] Ask the InExpress DBA for the two indexes the procedure seeks on —
       `PLS.PlsEvents (ParentOrFirstCode, EventTypeId, EventId DESC) INCLUDE (OrderNumber)` and
       `intobj.OrderHistory (OrderNumber, OrderVersion DESC) INCLUDE (ManufacturedProductId)` — and

@@ -73,8 +73,8 @@ REQUIREMENTS
     mda.ManufacturedProducts and returns the order number as Id, the product
     description and its FA code, and IsValid = 1 when a matching record exists.
     It is a lookup of three index seeks; for that, InExpress needs these two
-    indexes (the script's PART 5 has the exact CREATE INDEX text), and the
-    barcode column must be NVARCHAR, not VARCHAR:
+    indexes (the exact CREATE INDEX statements are at the end of
+    usp_ValidateCase.sql), and the barcode column must be NVARCHAR, not VARCHAR:
               PLS.PlsEvents        (ParentOrFirstCode, EventTypeId, EventId DESC)
               intobj.OrderHistory  (OrderNumber, OrderVersion DESC)
     Without them it still answers correctly, only slower.
