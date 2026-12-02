@@ -84,9 +84,11 @@ byte addressing works) and **PUT/GET** communication enabled. S7.NET plus speaks
   an order that no longer exists the case is **rejected**, instead of quietly being answered from
   an older event (which a plain `INNER JOIN` on `OrderNumber` does — and it also returns one row
   per order version, i.e. possibly the order's *old* product).
-- Assumptions still to confirm with PMI: `EventTypeId = 1` is the packing event;
-  `OrderNumber` is the join key; newest `OrderVersion` is the right order row; disabled
-  products (`IsDisabled`) and order `State` do not reject a case.
+- Assumptions **answered by PMI (2026-12-02)** — the procedure already matched:
+  `EventTypeId = 1` is the packing event; `OrderNumber` is the join key;
+  `ManufacturedProducts.Code` is the FA code; newest `OrderVersion` is the right order row;
+  the newest `EventId` is the case being scanned. Disabled products (`IsDisabled`) and order
+  `State` do **not** reject a case — accepted "for now"; revisit only if PMI asks otherwise.
 - v1 computed validity in the app (counting aggregation rows, hardcoded "50 bundles"). In v2
   all that logic moves **into the SP** — the app just asks and obeys.
 
@@ -141,9 +143,10 @@ working InExpress connection (and the local `InExpress2` simulation in
 
 ## 9. Open items
 
-- [ ] Confirm the InExpress procedure assumptions with PMI: `EventTypeId = 1`, the
-      `OrderNumber` join, newest `OrderVersion`, and whether `ManufacturedProducts.Code` is the FA
-      code (listed at the bottom of `docs/inexpress/usp_ValidateCase.sql`).
+- [x] InExpress procedure assumptions confirmed with PMI (2026-12-02): `EventTypeId = 1`,
+      the `OrderNumber` join, newest `OrderVersion`, newest `EventId`, and
+      `ManufacturedProducts.Code` as the FA code. `IsDisabled`/`State` left out "for now".
+      No procedure change was needed (see `docs/inexpress/usp_ValidateCase.sql`, PART 6).
 - [ ] Ask the InExpress DBA for the two indexes the procedure seeks on —
       `PLS.PlsEvents (ParentOrFirstCode, EventTypeId, EventId DESC) INCLUDE (OrderNumber)` and
       `intobj.OrderHistory (OrderNumber, OrderVersion DESC) INCLUDE (ManufacturedProductId)` — and

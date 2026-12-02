@@ -84,8 +84,9 @@ BEGIN
 
     /* Which PLS event means "this case was packed"?
        On site the lookup was: ParentOrFirstCode = <barcode> AND EventTypeId = 1.
-       Kept in a variable so it is easy to see and easy to change if PMI says a
-       different event type is the packing event. */
+       PMI confirmed EventTypeId = 1 is the packing event (see PART 6).
+       Kept in a variable so the value is easy to see and easy to change if the
+       site ever uses a different event type. */
     DECLARE @CaseEventTypeId INT = 1;
 
     /* THREE LOOKUPS, EACH AN INDEX SEEK - nothing is scanned or sorted in full.
@@ -201,15 +202,26 @@ GO
    and every scan reads the whole event table - tell PMI so they can align them.
 
    ----------------------------------------------------------------------------
-   PART 6 - ASSUMPTIONS STILL TO CONFIRM WITH PMI
-     (a) EventTypeId = 1 is the case/packing event.
-     (b) PlsEvents.OrderNumber is the join key to OrderHistory.OrderNumber
-         (the on-site query links them that way).
-     (c) ManufacturedProducts.Code is the "FA code" to show and log.
-     (d) Disabled products (ManufacturedProducts.IsDisabled) and order state
-         (OrderHistory.State) are NOT used to reject. If a disabled product must
-         reject, add "AND m.[IsDisabled] = 0" to the join.
-     (e) Newest order version is the right one (ORDER BY OrderVersion DESC).
-     (f) If a barcode has several packing events, the newest event is the case
-         being scanned (ORDER BY EventId DESC).
+   PART 6 - ASSUMPTIONS (ANSWERED BY PMI, 2026-12-02)
+
+     The procedure above already implements all six answers; PMI's replies
+     needed no change to the code. Kept here as the written record.
+
+     (a) EventTypeId = 1 is the case/packing event.                  CONFIRMED
+     (b) PlsEvents.OrderNumber is the join key to
+         OrderHistory.OrderNumber (the on-site query links them
+         that way).                                                  CONFIRMED
+     (c) ManufacturedProducts.Code is the "FA code" to show and
+         log - not OrderHistory.ProductionLineId, which is the
+         line's internal object id (e.g. 800014).                   CONFIRMED
+     (d) Disabled products (ManufacturedProducts.IsDisabled) and
+         order state (OrderHistory.State) are NOT used to
+         reject. PMI: "fine for me for now". If PMI later asks
+         for disabled products to reject, add
+         "AND m.[IsDisabled] = 0" to the final join.                ACCEPTED FOR NOW
+     (e) Newest order version is the right one
+         (ORDER BY OrderVersion DESC).                               CONFIRMED
+     (f) If a barcode has several packing events, the newest
+         event is the case being scanned
+         (ORDER BY EventId DESC).                                    CONFIRMED
    ============================================================================ */
