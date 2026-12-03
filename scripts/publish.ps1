@@ -62,7 +62,6 @@ if ($LASTEXITCODE -ne 0) {
 Copy-Item "$root\docs\QUICK-START.txt" "$Output\README-FIRST.txt"
 Copy-Item "$root\database\01-ccube-schema.sql" "$Output\ccube-schema.sql"
 Copy-Item "$root\docs\inexpress\usp_ValidateCase.sql" "$Output\usp_ValidateCase.sql"
-Copy-Item "$root\docs\inexpress\usp_ValidateCase_reference.sql" "$Output\usp_ValidateCase_reference.sql"
 
 Write-Host "`nDone. Deployable app is in:`n  $Output" -ForegroundColor Green
 Write-Host "Copy that whole folder to the plant PC and run CCube.exe." -ForegroundColor Green

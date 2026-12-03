@@ -9,9 +9,45 @@
    >>> THE OFFICIAL PROCEDURE IS IN usp_ValidateCase.sql <<<
      That file is written against PMFTC's real InExpress schema
      (intobj.ConsolidatedHierarchies -> intobj.Orders -> mda.ManufacturedProducts)
-     and is what gets deployed at the plant. THIS file is the generic contract,
-     plus a self-contained example that runs on ANY database (no real tables
-     needed) and a template for a completely different implementation.
+     and is what gets deployed at the plant. It contains only the procedure and
+     the one index it needs - no notes. THIS file is the reference: the contract,
+     how the official procedure resolves a case, a self-contained example that
+     runs on ANY database (no real tables needed) and a template for a different
+     implementation. This file is NOT copied into the publish folder.
+
+   HOW THE OFFICIAL PROCEDURE RESOLVES A CASE
+     Built against PMFTC's real InExpress schema (their column-list exports and
+     data samples, 2026-12-03):
+
+       intobj.ConsolidatedHierarchies   the scanned label: AltCode1, ItemObjectTypeId = 3
+          -> OrderId               ->  intobj.Orders             (OrderNumber, ManufacturedProductId)
+          -> ManufacturedProductId ->  mda.ManufacturedProducts  (Code = FA code, Description)
+
+     Returned columns:
+       Id                  = Orders.OrderNumber (INT). CH.Id is a 19-digit BIGINT,
+                             too large for the app's INT column, so it is not used.
+       ProductDescription  = ManufacturedProducts.Description
+       FaCode              = ManufacturedProducts.Code
+       IsValid             = the status the v1 app computed (CCube1.sql): 1 only when
+                             ConsolidationResultFlags bit 1 is set AND BlackListReason = 0.
+
+     If a barcode has several rows, the newest ValidationDate (then Id) wins.
+     If any link is missing (no case row, no order, no product) the procedure still
+     returns ONE row with IsValid = 0 - never an empty result (fail-safe).
+     Only BlackListReason is checked; Compliance/ManufacturingBlackListReason exist
+     in the table but v1 did not use them (revisit only if PMI asks).
+
+     The lookup it needs - created once by the same script:
+       intobj.ConsolidatedHierarchies (AltCode1, ItemObjectTypeId)
+         INCLUDE (OrderId, ValidationDate, ConsolidationResultFlags, BlackListReason)
+     The barcode column must be NVARCHAR (a VARCHAR column cannot seek against
+     @Barcode NVARCHAR(50)). Then a case costs three index seeks, ~6 logical reads.
+     The scanned barcode is AltCode1 - NOT Code (the 40-char full code) or FullCode.
+
+   LOCAL TESTING
+     Run database/02-inexpress-validate.sql first (it rebuilds InExpress2 from
+     PMFTC's CSV exports in database/exports/), then run usp_ValidateCase.sql on
+     InExpress2 and try a barcode from docs/DEMO-BARCODES.md.
 
    SAFE TO RUN
      This script only creates/drops a procedure called

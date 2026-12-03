@@ -115,7 +115,7 @@ WinForms drag-and-drop designer; VS Code works too but has no visual designer.)
 
 `publish.ps1` always copies `docs\QUICK-START.txt` to `README-FIRST.txt`,
 `database\01-ccube-schema.sql` to `ccube-schema.sql`, and the InExpress procedure to
-`usp_ValidateCase.sql` (+ `usp_ValidateCase_reference.sql`) beside the exe; `-Zip` writes the
+`usp_ValidateCase.sql` beside the exe; `-Zip` writes the
 hand-over zip to `dist\` (git-ignored). The publish output is **self-contained win-x64**, so the
 plant PC needs no .NET, Visual Studio, or SQL client installed.
 
