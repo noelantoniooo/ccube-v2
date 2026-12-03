@@ -68,7 +68,12 @@ REQUIREMENTS
 
     The procedure ships with C-Cube: usp_ValidateCase.sql (it sits beside
     CCube.exe in the publish folder; the source is docs\inexpress\).
-    Run it on the InExpress database, then let the C-Cube SQL login run it:
+    Run it WHILE CONNECTED TO THE INEXPRESS DATABASE (check the database
+    selector - the table names are not database-qualified), as a login that may
+    create procedures and indexes (a DBA). Running it in another database
+    creates a useless copy of the procedure there. It needs SQL Server 2016
+    SP1 or newer (it uses CREATE OR ALTER); on an older server ask us for the
+    CREATE-only version. Then let the C-Cube SQL login run it:
               GRANT EXECUTE ON [dbo].[usp_ValidateCase] TO [<CCube login>];
     It reads the real InExpress tables intobj.ConsolidatedHierarchies (the
     scanned barcode is column AltCode1) -> intobj.Orders ->
