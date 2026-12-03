@@ -48,7 +48,13 @@ public sealed class LoginPromptForm : Form
         // whether to type "user" or "DOMAIN\user". On a laptop that isn't on the
         // plant domain, say so - the local DevTestUsers are what will be checked.
         string hint;
-        if (!string.IsNullOrWhiteSpace(accountGroups.Domain))
+        if (accountGroups.NeedsSetup)
+        {
+            // Fresh install: the file still has the placeholder group names, so no
+            // login can succeed at all. Say so here and explain the fix below.
+            hint = "Not set up yet: no AD group is configured";
+        }
+        else if (!string.IsNullOrWhiteSpace(accountGroups.Domain))
         {
             hint = $"Domain: {accountGroups.Domain}";
         }
@@ -158,7 +164,20 @@ public sealed class LoginPromptForm : Form
         Controls.Add(_loginButton);
         Controls.Add(_cancelButton);
 
-        Shown += (_, _) => _usernameBox.Focus();
+        Shown += (_, _) =>
+        {
+            _usernameBox.Focus();
+
+            // Nobody can sign in until the real AD groups are in settings.json, so
+            // explain exactly what to edit (the small error label can't hold it).
+            if (_accountGroups.NeedsSetup)
+            {
+                _errorLabel.Text = "Not set up yet - see the message on screen.";
+                MessageBox.Show(this, AccountGroupSettings.SetupHint,
+                    "Configuration is not set up yet",
+                    MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+        };
     }
 
     private async Task TryLoginAsync()

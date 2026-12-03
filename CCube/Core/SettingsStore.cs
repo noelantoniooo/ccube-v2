@@ -25,6 +25,11 @@ public static class SettingsStore
 
     private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
 
+    // Load() runs more than once at start-up (Program picks the theme, MainForm
+    // loads the rest), so remember that we already explained the locked
+    // Configuration screen and don't repeat it in the log.
+    private static bool _warnedAboutAccountGroups;
+
     /// <summary>Load settings (creating defaults on first run). Never throws.</summary>
     public static AppSettings Load()
     {
@@ -64,6 +69,17 @@ public static class SettingsStore
             {
                 AppLog.Info("Upgrading settings.json to include AccountGroups.");
                 Save(settings);
+            }
+
+            // A new install ships placeholder group names, so Configuration is
+            // locked until somebody puts the plant's real AD groups in the file.
+            // Say that in the log (the first thing anyone checks) instead of
+            // leaving people guessing why their login is refused.
+            if (settings.AccountGroups.NeedsSetup && !_warnedAboutAccountGroups)
+            {
+                _warnedAboutAccountGroups = true;
+                AppLog.Warn("Configuration is locked: settings.json still has placeholder "
+                            + $"AccountGroups names. Replace them in {FilePath} and restart C-Cube.");
             }
 
             AppLog.Info($"Settings loaded (Station='{settings.StationId}').");

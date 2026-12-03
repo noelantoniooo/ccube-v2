@@ -125,9 +125,13 @@ case but sends nothing to the PLC. It still needs a working InExpress connection
 ## Deployment (new plant PC)
 
 - Copy the published folder (keep `Assets\` beside `CCube.exe`) and run `CCube.exe`.
-- First run creates `%ProgramData%\CCube\settings.json` with placeholder `AccountGroups`
-  (`Admin`, `Supervisor`, `Operator`) — populate these with the real PMFTC Active Directory
-  group names (and set `AccountGroups.Domain` if needed).
+- First run creates `%ProgramData%\CCube\settings.json` with **placeholder** `AccountGroups`
+  names (`PMFTC-CCube-Admins` / `-Supervisors` / `-Operators`). Nobody can open Configuration
+  until those are replaced with the real PMFTC Active Directory group names (and
+  `AccountGroups.Domain` set if needed) and the app restarted. The app tells people instead of
+  failing silently: `SettingsStore.Load()` logs `Configuration is locked…` once per start-up
+  (`AccountGroupSettings.NeedsSetup`) and the Configuration login shows
+  `AccountGroupSettings.SetupHint`. Scanning is unaffected while it is unset.
 - Clicking **Configuration** prompts for AD credentials (`LoginPromptForm` → `AuthService`):
   every role can VIEW all sections; `Admin` can edit everything, `Supervisor` can edit only the
   "Reject cases from machines" list, and `Operator` is view-only.

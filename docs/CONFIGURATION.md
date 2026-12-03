@@ -43,22 +43,31 @@ can be used as soon as the screen opens.
 ```json
 "AccountGroups": {
     "Domain": "",
-    "Admin":      [],
-    "Supervisor": [],
-    "Operator":   [],
+    "Admin":      [ "PMFTC-CCube-Admins" ],
+    "Supervisor": [ "PMFTC-CCube-Supervisors" ],
+    "Operator":   [ "PMFTC-CCube-Operators" ],
     "DevTestUsers": []
 }
 ```
 
-- Replace these empty lists with the real PMFTC Active Directory group names
-  in `settings.json` before plant use. A user matches if **any** of their AD
-  groups (direct or nested) equals an entry.
+- The three names above are **placeholders**: the app writes them on first run so the
+  setting is visible and obviously not real yet. **Nothing works until you replace
+  them** with PMFTC's real Active Directory group names and restart — no account can
+  match a placeholder, so Configuration refuses every login. The app says so in two
+  places: a `Configuration is locked…` line in the log at start-up, and a message when
+  the Configuration login opens. The run screen (scanning, validation, history) is
+  unaffected.
+- A user matches if **any** of their AD groups (direct or nested) equals an entry.
+  Entries are matched case-insensitively and `DOMAIN\Group` is accepted.
+- `"*"` as an entry matches every authenticated user (usable, but it makes everyone
+  in that role — normally you want the real group names).
 - `Domain` — leave blank to use the domain this PC is joined to. Set it (e.g.
   `"PMFTC"`) to force a specific domain.
 - `DevTestUsers` is a **local-only** fallback used when the PC is **not** joined to
   an AD domain (for testing on a laptop). Each user has `Username`, `Password`
-  (encrypted when saved) and `Groups` (matched against the lists above). It is
-  ignored on domain-joined PCs.
+  (encrypted when saved; a hand-typed plain password also works and gets encrypted
+  the next time Configuration saves) and `Groups` (matched against the lists above).
+  It is ignored on domain-joined PCs.
   > **NOTE:** `DevTestUsers` is for development/testing only and will be removed
   > in a future release once real PMFTC Active Directory group names are in place.
 
@@ -88,7 +97,8 @@ can be used as soon as the screen opens.
      dry run use `database/02-inexpress-validate.sql`, which recreates those tables from
      PMFTC's CSV exports, then run the same proc script against `InExpress2`.
 2. On the plant PC, run `.\scripts\publish.ps1` output (or copy the published folder) and start `CCube.exe`.
-3. Put the real PMFTC AD group names in `AccountGroups` (see above), then restart.
+3. Put the real PMFTC AD group names in `AccountGroups`, replacing the placeholders
+   (see above), then restart. Without this step Configuration refuses every login.
 4. Configuration → sign in as an **Admin** → Edit:
    - Fill in **InExpress** and **C-Cube** connections (use the Test buttons).
    - Fill in the **PLC** IP / rack / slot / DB number (Test reachability).

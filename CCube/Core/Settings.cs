@@ -122,19 +122,55 @@ public sealed class PlcSettings
 /// </summary>
 public sealed class AccountGroupSettings
 {
+    // The names a NEW install starts with. They are NOT real groups: nobody can
+    // open Configuration until someone replaces them with PMFTC's real Active
+    // Directory group names in settings.json and restarts the app. They are
+    // obvious on purpose (so they are never mistaken for a working group) and
+    // are constants so the app can tell "still the placeholder" from "a real
+    // group was configured" and warn instead of just denying every login.
+    public const string AdminPlaceholder = "PMFTC-CCube-Admins";
+    public const string SupervisorPlaceholder = "PMFTC-CCube-Supervisors";
+    public const string OperatorPlaceholder = "PMFTC-CCube-Operators";
+
     // Optional AD domain (e.g. "PMFTC"). Leave blank to use the domain this PC
     // is joined to.
     public string Domain { get; set; } = "";
 
-    // Placeholder group names are intentionally EMPTY. Replace these with the
-    // real PMFTC Active Directory group names in settings.json before plant use.
-    public List<string> Admin { get; set; } = new();
-    public List<string> Supervisor { get; set; } = new();
-    public List<string> Operator { get; set; } = new();
+    public List<string> Admin { get; set; } = new() { AdminPlaceholder };
+    public List<string> Supervisor { get; set; } = new() { SupervisorPlaceholder };
+    public List<string> Operator { get; set; } = new() { OperatorPlaceholder };
 
     // Optional test users used ONLY when this PC is not joined to an AD domain
     // (for local dev/testing without plant AD). Ignored on domain-joined PCs.
     public List<DevTestUser> DevTestUsers { get; set; } = new();
+
+    /// <summary>
+    /// True while every list still holds only its placeholder (or is empty), i.e.
+    /// no real group has been chosen yet and Configuration cannot be opened by
+    /// anyone. Used to warn in the log and to explain the login refusal.
+    /// </summary>
+    [JsonIgnore]
+    public bool NeedsSetup =>
+        !HasRealEntry(Admin, AdminPlaceholder) &&
+        !HasRealEntry(Supervisor, SupervisorPlaceholder) &&
+        !HasRealEntry(Operator, OperatorPlaceholder);
+
+    /// <summary>What an administrator has to do to unlock Configuration.</summary>
+    public static string SetupHint =>
+        "C-Cube is not set up yet: no PMFTC Active Directory group has been chosen, "
+        + "so Configuration cannot be opened.\r\n\r\n"
+        + "An administrator must open this file\r\n\r\n"
+        + "    " + SettingsStore.FilePath + "\r\n\r\n"
+        + "and replace the placeholder names under \"AccountGroups\" (Admin, Supervisor, "
+        + "Operator) with the real PMFTC AD group names, then restart C-Cube.\r\n\r\n"
+        + "Scanning, validation and history on the run screen are not affected.";
+
+    // A list "has a real entry" once it holds anything other than its placeholder.
+    // ("*" is allowed by AuthService and counts as a real entry.)
+    private static bool HasRealEntry(List<string>? groups, string placeholder) =>
+        groups is not null && groups.Any(g =>
+            !string.IsNullOrWhiteSpace(g) &&
+            !string.Equals(g.Trim(), placeholder, StringComparison.OrdinalIgnoreCase));
 }
 
 /// <summary>Local-only fallback user for testing on non-domain-joined PCs.</summary>

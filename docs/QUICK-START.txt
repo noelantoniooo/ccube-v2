@@ -21,9 +21,28 @@ REQUIREMENTS
 
 2. CONFIGURE IT  (Configuration button, top-right)
 -------------------------------------------------------------------------------
-  Click CONFIGURATION and sign in with your PMFTC Active Directory username and
-  password (there is no separate admin password). The app maps your AD groups to
-  the AccountGroups lists in settings.json:
+  FIRST, ONCE PER PC - the AD groups (otherwise nobody can sign in)
+  C-Cube has no built-in accounts. Configuration is opened with a PMFTC Active
+  Directory login, and what you may do depends on which AD group your account
+  is in. The groups are listed in settings.json, which the app creates on its
+  first run at C:\ProgramData\CCube\settings.json with PLACEHOLDER names:
+
+        "AccountGroups": {
+          "Domain":     "",
+          "Admin":      [ "PMFTC-CCube-Admins" ],
+          "Supervisor": [ "PMFTC-CCube-Supervisors" ],
+          "Operator":   [ "PMFTC-CCube-Operators" ],
+          "DevTestUsers": []
+        }
+
+  Replace the three placeholder names with the real PMFTC AD group names (ask
+  PMFTC IT), save the file, then restart C-Cube. Until you do, Configuration
+  refuses every login and says so - scanning, validation and history on the run
+  screen are not affected. Set "Domain" (e.g. "PMFTC") only if this PC is not
+  joined to the plant domain.
+
+  THEN - click CONFIGURATION and sign in with your PMFTC Active Directory
+  username and password (there is no separate admin password). The roles are:
 
         Admin       -> sees and edits everything (databases, PLC, machine list)
         Supervisor  -> sees everything, edits only the machine rejection list
@@ -49,11 +68,11 @@ REQUIREMENTS
   Settings are stored in C:\ProgramData\CCube\settings.json
   (passwords are stored encrypted).
 
-  BEFORE REAL USE: replace the placeholder group names in "AccountGroups" with
-  the real PMFTC Active Directory group names, then restart. On a laptop that is
-  NOT joined to the PMFTC domain, use "DevTestUsers" in the same section to sign
-  in for testing.  (DevTestUsers is temporary — for development only — and will
-  be removed once real PMFTC AD groups are in place.)
+  Testing on a laptop that is NOT joined to the PMFTC domain? Use "DevTestUsers"
+  in the same section (username, password, and one of the group names above).
+  A password typed in by hand can be plain text - the app encrypts it the next
+  time it saves from Configuration. DevTestUsers is temporary, for development
+  only, and will be removed once real PMFTC AD groups are in place.
 
 
 3. WHAT THE APP EXPECTS

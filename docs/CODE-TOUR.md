@@ -697,7 +697,7 @@ differs. Everything else is configuration + SQL scripts.
 | PLC LED red / "NOT RESPONDING" | PLC heartbeat not advancing — PLC program or network. `ScanEngine.Tick` watchdog. |
 | UI looks wrong (spacing/colour/layout) | `MainForm.Designer.cs`, `MainForm.cs` build methods, `Theme.cs`. Not a logic bug. |
 | App won't start / crashes on launch | `Program.cs` catch block + the log file (`%LocalAppData%\CCube\logs`). |
-| Can't open/edit Settings | AD login (`LoginPromptForm` + `AuthService`); check `AccountGroups` in `settings.json` and the log line for the denied login. |
+| Can't open/edit Settings | AD login (`LoginPromptForm` + `AuthService`); check `AccountGroups` in `settings.json` and the log line for the denied login. On a brand-new install the lists still hold placeholder names (`PMFTC-CCube-Admins`, …), so *nobody* can sign in until they are replaced — the log says `Configuration is locked…` and the login dialog explains it. |
 
 **Golden debugging habit:** run `scripts/watch-log.ps1` in a terminal while the app
 runs. Nearly every meaningful step logs a line; the log is a narration of exactly

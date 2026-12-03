@@ -196,8 +196,7 @@ public static class AuthService
         if (role is null)
         {
             AppLog.Warn($"Login denied for '{rawUsername}': none of {groups.Count} group(s) matched Admin/Supervisor/Operator.");
-            return Fail(rawUsername,
-                "Access denied. Your account does not belong to any configured group (Admin, Supervisor, or Operator).");
+            return Fail(rawUsername, AccessDeniedMessage(config));
         }
 
         string displayUser = string.IsNullOrWhiteSpace(user.SamAccountName) ? rawUsername : user.SamAccountName;
@@ -231,8 +230,7 @@ public static class AuthService
         if (role is null)
         {
             AppLog.Warn($"Dev test-user '{rawUsername}' has no matching Admin/Supervisor/Operator group.");
-            return Fail(rawUsername,
-                "Access denied. Your account does not belong to any configured group (Admin, Supervisor, or Operator).");
+            return Fail(rawUsername, AccessDeniedMessage(config));
         }
 
         AppLog.Warn($"User '{match.Username}' signed in as {role} via DevTestUsers fallback (non-domain PC; matched: {string.Join(", ", matched)}).");
@@ -316,6 +314,16 @@ public static class AuthService
 
     private static AuthResult Fail(string username, string message) =>
         new(false, username, null, Array.Empty<string>(), message);
+
+    // Refusal for "authenticated, but no role". If the settings file still has the
+    // placeholder group names, nobody *could* have a role - say that instead of
+    // blaming the person's account (the dialog also shows the full fix, and the
+    // start-up log warns about it).
+    private static string AccessDeniedMessage(AccountGroupSettings config) =>
+        config.NeedsSetup
+            ? "Access denied: C-Cube has no Active Directory group configured yet.\r\n"
+              + "An administrator must edit settings.json (AccountGroups), then restart."
+            : "Access denied. Your account does not belong to any configured group (Admin, Supervisor, or Operator).";
 
     // ---- Windows domain-join check -------------------------------------------
 
