@@ -39,7 +39,8 @@ REQUIREMENTS
     Validate procedure (default: dbo.usp_ValidateCase), timeout.
     Click "Test InExpress connection".
   * C-Cube database (history) - optional. Leave blank to keep history in the
-    CSV backup only. To use it, first create the table (see section 4).
+    CSV backup only. To use it, run ccube-schema.sql in that database first
+    (section 4) and enter its Server + Database here.
   * PLC - IP address, Rack (0), Slot (1 for S7-1200), Data block number
     (default 100). Click "Test PLC reachability".  (Admin can edit.)
 
@@ -113,10 +114,12 @@ REQUIREMENTS
 
 4. HISTORY DATABASE  (optional)
 -------------------------------------------------------------------------------
-  Create an empty database for C-Cube, then run ccube-schema.sql (included in
-  this folder) against it. It creates dbo.ScanHistory. WARNING: if a
-  dbo.ScanHistory table already exists in that database it is dropped and
-  recreated, so only run it on a new/empty database.
+  Run ccube-schema.sql (included in this folder) in the database that will hold
+  C-Cube's history - a new empty database, or an existing one (e.g. PMFTC's
+  capas2026_db). The script only adds dbo.ScanHistory and does not care what the
+  database is called; set its Server + Database in Configuration (section 2).
+  WARNING: if that database already has a dbo.ScanHistory table, it is dropped
+  and recreated, so only run it on a new/empty one.
 
   Every scan is ALSO written to a daily CSV backup in C:\CCube\History\.
 

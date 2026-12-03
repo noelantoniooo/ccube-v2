@@ -134,9 +134,13 @@ case but sends nothing to the PLC. It still needs a working InExpress connection
   `DevTestUsers` in `AccountGroups` only applies when the PC is not joined to an AD domain.
   DevTestUsers is temporary — development/testing only — and will be removed in a future
   release once real PMFTC Active Directory group names are in place.
-- Create an empty CCube database and run `01-ccube-schema.sql`; ensure the real InExpress proc
-  exists and the C-Cube login has `EXECUTE` on it. The C-Cube login needs `SELECT`/`INSERT` on
-  `dbo.ScanHistory`.
+- Run `01-ccube-schema.sql` in the database that will hold history — a new empty database or an
+  existing one (PMFTC will import it into `capas2026_db`). The script has no `USE` and no database
+  name, so it creates `dbo.ScanHistory` in whichever database is selected, and the app reads the
+  name from settings (`CCube.Database`) — **no database name is hardcoded in the app**. Ensure the
+  real InExpress proc exists and the C-Cube login has `EXECUTE` on it. The C-Cube login needs
+  `SELECT`/`INSERT` on `dbo.ScanHistory` in that database (and `DELETE` only if somebody will run
+  `scripts/clear-history.ps1` there — never on the plant DB).
 - Configure Station ID, InExpress, CCube, and PLC through Configuration, use the Test buttons,
   Save, then restart. `HistoryCsvFolder` and `Masking.AllMachines` are JSON-only settings.
 - PLC prerequisites: reachable on **TCP 102**, "optimized block access" **OFF**, and PUT/GET

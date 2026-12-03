@@ -78,7 +78,10 @@ can be used as soon as the screen opens.
 ## Going live at the plant (checklist)
 
 1. Run the database scripts once:
-   - `database/01-ccube-schema.sql` on the **C-Cube** database.
+   - `database/01-ccube-schema.sql` in the database that will hold history — a new empty one,
+     or an existing one (PMFTC uses `capas2026_db`). The script creates `dbo.ScanHistory` in
+     whatever database is selected; then point Configuration → C-Cube → Database at it (the
+     app has no database name built in).
    - `docs/inexpress/usp_ValidateCase.sql` on the **InExpress** database (it is written
      against the real InExpress tables — `intobj.ConsolidatedHierarchies` → `intobj.Orders` →
      `mda.ManufacturedProducts`), then grant the C-Cube login EXECUTE on it. For a local
