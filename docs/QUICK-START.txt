@@ -116,10 +116,10 @@ REQUIREMENTS
 -------------------------------------------------------------------------------
   Run ccube-schema.sql (included in this folder) in the database that will hold
   C-Cube's history - a new empty database, or an existing one (e.g. PMFTC's
-  capas2026_db). The script only adds dbo.ScanHistory and does not care what the
-  database is called; set its Server + Database in Configuration (section 2).
-  WARNING: if that database already has a dbo.ScanHistory table, it is dropped
-  and recreated, so only run it on a new/empty one.
+  capas2026_db). It only creates dbo.ScanHistory and its index; it never drops or
+  changes an existing table. If that table is already there, the script stops
+  with an error and changes nothing. Set the Server + Database in Configuration
+  (section 2).
 
   Every scan is ALSO written to a daily CSV backup in C:\CCube\History\.
 

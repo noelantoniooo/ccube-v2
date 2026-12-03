@@ -107,7 +107,8 @@ byte addressing works) and **PUT/GET** communication enabled. S7.NET plus speaks
 | `CasePacker`, `ProductionAt` | parsed from the barcode (display only) |
 | `InExpressMs`, `TotalMs` | timings for monitoring |
 
-Full schema in `database/01-ccube-schema.sql` (idempotent — safe to re-run).
+Full schema in `database/01-ccube-schema.sql` (creates the table only; it never
+drops or changes an existing one).
 
 ## 6. Configuration & security
 

@@ -672,8 +672,10 @@ differs. Everything else is configuration + SQL scripts.
 
 ### `database/` folder reference
 
-- **`01-ccube-schema.sql`** — creates `dbo.ScanHistory` (+ index). Idempotent; the
-  source of truth for the history table's columns.
+- **`01-ccube-schema.sql`** — creates `dbo.ScanHistory` (+ index) and nothing else.
+  It never drops or alters an existing table, so it is safe to run in an existing
+  database; if the table is already there the script simply fails and changes
+  nothing. It is the source of truth for the history table's columns.
 - **`02-inexpress-validate.sql`** — the **local InExpress simulation** for `InExpress2`:
   it recreates the four real tables (`intobj.ConsolidatedHierarchies`, `intobj.Orders`,
   `intobj.OrdersHistory`, `mda.ManufacturedProducts`) from PMFTC's CSV exports (kept in

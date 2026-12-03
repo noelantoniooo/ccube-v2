@@ -62,7 +62,7 @@ This is a C# rebuild of the original VB.NET app (`C:\Users\Asus\Projects\CCubev1
 | `Core/`      | The logic: `ScanEngine` (the loop), `Validation`, `HealthMonitor`, `Settings*`, `AuthService`, `CredentialProtector`, `ConnectionTester`, `AppLog`.                                                                                                                                                  |
 | `Data/`      | SQL seams: `IValidator`+`InExpressValidator` (the validate SP call → `CaseResult`), `IHistorySink` with `SqlHistoryRepository` (INSERT ScanHistory), `CsvHistoryRepository` (daily CSV backup) and `CompositeHistorySink` (writes to both at once).                                                  |
 | `Models/`    | Small data holders like `ScanRecord`.                                                                                                                                                                                                                                                                |
-| `database/`  | `01-ccube-schema.sql` (creates/drops `dbo.ScanHistory`; run only on a new/empty DB) and `02-inexpress-validate.sql` (local `InExpress2` simulation: recreates PMFTC's four real InExpress tables from the CSV exports in `database/exports/`, ready for the shipped proc).                                                                                                                        |
+| `database/`  | `01-ccube-schema.sql` (creates `dbo.ScanHistory` + its index in a new or existing DB; never drops a table) and `02-inexpress-validate.sql` (local `InExpress2` simulation: recreates PMFTC's four real InExpress tables from the CSV exports in `database/exports/`, ready for the shipped proc).                                                                                                                        |
 | `scripts/`   | `build.ps1`, `start.ps1`, `publish.ps1`, `watch-log.ps1`, `clear-history.ps1`.                                                                                                                                                                                                                       |
 | `docs/`      | `DESIGN.md` (living spec), `CODE-TOUR.md` (file-by-file guide), `CONFIGURATION.md`, `HOW-TO-BUILD-RUN-DEBUG.md`, `QUICK-START.txt` (client set-up guide, shipped as README-FIRST.txt in every publish), `inexpress/` (the official `usp_ValidateCase.sql` proc + the generic contract/reference SQL), and the Project Overview `.docx` hand-outs. |
 
@@ -135,12 +135,13 @@ case but sends nothing to the PLC. It still needs a working InExpress connection
   DevTestUsers is temporary — development/testing only — and will be removed in a future
   release once real PMFTC Active Directory group names are in place.
 - Run `01-ccube-schema.sql` in the database that will hold history — a new empty database or an
-  existing one (PMFTC will import it into `capas2026_db`). The script has no `USE` and no database
-  name, so it creates `dbo.ScanHistory` in whichever database is selected, and the app reads the
-  name from settings (`CCube.Database`) — **no database name is hardcoded in the app**. Ensure the
-  real InExpress proc exists and the C-Cube login has `EXECUTE` on it. The C-Cube login needs
-  `SELECT`/`INSERT` on `dbo.ScanHistory` in that database (and `DELETE` only if somebody will run
-  `scripts/clear-history.ps1` there — never on the plant DB).
+  existing one (PMFTC will import it into `capas2026_db`). It only creates `dbo.ScanHistory` + its
+  index and never drops or alters an existing table, so it is safe on a live database. The script
+  has no `USE` and no database name, so it creates the table in whichever database is selected, and
+  the app reads the name from settings (`CCube.Database`) — **no database name is hardcoded in the
+  app**. Ensure the real InExpress proc exists and the C-Cube login has `EXECUTE` on it. The C-Cube
+  login needs `SELECT`/`INSERT` on `dbo.ScanHistory` in that database (and `DELETE` only if somebody
+  will run `scripts/clear-history.ps1` there — never on the plant DB).
 - Configure Station ID, InExpress, CCube, and PLC through Configuration, use the Test buttons,
   Save, then restart. `HistoryCsvFolder` and `Masking.AllMachines` are JSON-only settings.
 - PLC prerequisites: reachable on **TCP 102**, "optimized block access" **OFF**, and PUT/GET
