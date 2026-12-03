@@ -603,31 +603,31 @@ lives *inside* `usp_ValidateCase` on the InExpress server — that was the boss'
 whole point (move the rules into the database). The app doesn't count bundles or
 apply rules; it just calls the proc and trusts the answer.
 
-**The proc is now written**, against the real schema: `docs/inexpress/usp_ValidateCase.sql`.
+**The proc is now written**, against the real PMFTC schema: `docs/inexpress/usp_ValidateCase.sql`.
 A case is resolved by barcode through three real InExpress tables:
 
 ```
-PLS.PlsEvents (ParentOrFirstCode = barcode, EventTypeId = 1)
-   -> OrderNumber        -> intobj.OrderHistory (newest OrderVersion)
+intobj.ConsolidatedHierarchies (AltCode1 = barcode, ItemObjectTypeId = 3)
+   -> OrderId               -> intobj.Orders            (OrderNumber, ManufacturedProductId)
    -> ManufacturedProductId -> mda.ManufacturedProducts
 ```
 
 and comes back as one row:
 
 ```
-EXEC dbo.usp_ValidateCase @Barcode = '010541070651885620891126112010MB34085922'
-  -> Id = 101433487                          (PlsEvents.OrderNumber)
-     ProductDescription = 'MARLBORO RED 3.5 KS BOX 20'   (ManufacturedProducts.Description)
-     FaCode = 'FAD81645.07'                  (ManufacturedProducts.Code)
+EXEC dbo.usp_ValidateCase @Barcode = '010541070651885620891126111910MB45105249'
+  -> Id = 101433491                                        (Orders.OrderNumber)
+     ProductDescription = 'MARLBORO RED 3.5 KS BOX 20'     (ManufacturedProducts.Description)
+     FaCode = 'FA081645.07'                                (ManufacturedProducts.Code)
      IsValid = 1
 ```
 
-No match at all → one row with `IsValid = 0` and empty details. Inside, it is three
-index seeks (~9 logical reads, ~0.5 ms measured), because the newest event is pinned
-with its own `TOP (1)` *before* the order and product are joined — with a plain
-`INNER JOIN` a barcode with several events would probe the order table once per
-event, and a versioned order would come back as several rows (possibly the old
-product). The two indexes it wants are listed at the bottom of
+No match at all → one row with `IsValid = 0` and empty details. Inside, it is three index
+seeks (~6 logical reads, ~0.3 ms measured locally). `IsValid` is v1's own status condition
+(`ConsolidationResultFlags & 1 = 1` and `BlackListReason = 0`), and the newest
+`ValidationDate`/`Id` wins if the label has several rows. `AltCode1` is the barcode column
+(`Code` and `FullCode` are not used), and `CH.Id` is a 19-digit BIGINT, which is why the proc
+returns `Orders.OrderNumber` instead. The index it seeks on is listed at the bottom of
 `docs/inexpress/usp_ValidateCase.sql`.
 
 Moving from the
@@ -675,10 +675,12 @@ differs. Everything else is configuration + SQL scripts.
 - **`01-ccube-schema.sql`** — creates `dbo.ScanHistory` (+ index). Idempotent; the
   source of truth for the history table's columns.
 - **`02-inexpress-validate.sql`** — the **local InExpress simulation** for `InExpress2`:
-  it creates the three real tables (`PLS.PlsEvents`, `intobj.OrderHistory`,
-  `mda.ManufacturedProducts`), seeds them with the barcode/product photographed on
-  site, installs `dbo.usp_ValidateCase` with the *same body* as the official proc,
-  and runs four test calls. Re-run it any time to reset the test data.
+  it recreates the four real tables (`intobj.ConsolidatedHierarchies`, `intobj.Orders`,
+  `intobj.OrdersHistory`, `mda.ManufacturedProducts`) from PMFTC's CSV exports (kept in
+  `database/exports/`), adds the one index the proc seeks on, and three extra demo cases
+  (blacklisted / not consolidated / missing order) so a REJECT can be shown. It does NOT
+  install the proc — run `docs/inexpress/usp_ValidateCase.sql` afterwards, so the procedure
+  exists in exactly one place. Re-run both any time to reset the test data.
 
 ---
 

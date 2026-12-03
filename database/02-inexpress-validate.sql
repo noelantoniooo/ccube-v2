@@ -1,314 +1,642 @@
-/* ============================================================================
+﻿/* ============================================================================
    02-inexpress-validate.sql
    ----------------------------------------------------------------------------
    LOCAL InExpress SIMULATION for development, testing and the DEMO
    (database: InExpress2).
 
    >>> This is a stand-in for the plant. PMI owns the real InExpress. <<<
-   It is built to match the schema we saw on site, table by table: the same
-   columns, types and keys, so the procedure developed and tested here is the
-   SAME procedure that goes to the plant:
 
-       [PLS].[PlsEvents]              packing events (one per case)
-       [intobj].[OrderHistory]        the production order (versioned)
-       [mda].[ManufacturedProducts]   the product master
+   It rebuilds InExpress2 from the REAL tables and data PMFTC exported, so the
+   procedure we develop and test here is the same one that goes to the plant:
 
-   The official procedure, with the reasoning, is docs/inexpress/usp_ValidateCase.sql
-   - the procedure body below must stay identical to the one in that file.
+       [intobj].[ConsolidatedHierarchies]   the scanned code (AltCode1) + its order
+       [intobj].[Orders]                    OrderId -> OrderNumber / product id
+       [mda].[ManufacturedProducts]         product Code (FA code) + Description
+       [intobj].[OrdersHistory]             the order versions (reference only)
+
+   Column names, types and the four CSV exports come straight from PMFTC:
+       CHResult.csv -> intobj.ConsolidatedHierarchies   (1000 rows)
+       MPResult.csv -> mda.ManufacturedProducts         (259 rows)
+       OHResult.csv -> intobj.OrdersHistory             (765 rows)
+       OrdersResult.csv -> intobj.Orders                (558 rows)
 
    WHAT THIS SCRIPT DOES (safe to re-run on a TEST database only)
-     1. Drops the older stand-ins (dbo.CaseData etc.) from earlier experiments.
-     2. Creates the three tables with the real column names, types and keys,
-        plus the indexes the procedure needs to be fast.
-     3. Seeds them with the row photographed on site plus the DEMO CASES listed
-        in docs/DEMO-BARCODES.md (good cases, versioned order, non-packing
-        event, orphan event, no-fallback case, unknown barcode).
-     4. Creates dbo.usp_ValidateCase with the real logic.
-     5. Runs the test calls and shows what the app will get back.
+     1. Drops the older local stand-ins (the PLS.PlsEvents simulation etc.).
+     2. Bulk-loads the four CSV exports into staging tables, then converts them
+        into the typed tables, with the primary keys the real tables use and
+        the one index the procedure seeks on.
+     3. Adds three extra LOCAL demo cases (clearly marked) so the demo can show
+        the REJECT paths too - the export only contains valid cases.
+     4. Prints the loaded row counts at the end.
 
-   HOW TO RUN: connect to the InExpress2 test database in SSMS and run this
-   whole script (F5).
+   HOW TO RUN
+     1. Copy the four CSV files from database\exports\ (they are PMFTC's original
+        exports) into C:\ProgramData\CCube\import\ and make sure the SQL Server
+        service account can read that folder. The file names must stay as they are.
+     2. Run this whole script in SSMS/sqlcmd against the server.
+     3. Run docs\inexpress\usp_ValidateCase.sql next - that installs the
+        procedure (kept in one place, never copied) and its index.
    ============================================================================ */
 
 SET NOCOUNT ON;
 GO
 
-/* ---- 1. Remove leftovers from earlier experiments -------------------------- */
-IF OBJECT_ID('FS.GetLastShippingCaseComplianceStatuses', 'P') IS NOT NULL
-    DROP PROCEDURE FS.GetLastShippingCaseComplianceStatuses;
-IF OBJECT_ID('intobj.ConsolidatedHierarchies', 'U') IS NOT NULL
-    DROP TABLE intobj.ConsolidatedHierarchies;
-IF OBJECT_ID('intobj.ConsolidatedHierarchiesArchive', 'U') IS NOT NULL
-    DROP TABLE intobj.ConsolidatedHierarchiesArchive;
-IF OBJECT_ID('dbo.CaseData', 'U') IS NOT NULL
-    DROP TABLE dbo.CaseData;               -- the old fake table (no longer used)
+IF DB_ID('InExpress2') IS NULL CREATE DATABASE InExpress2;
 GO
 
-/* ---- 2. The three InExpress tables ----------------------------------------- */
-IF SCHEMA_ID('PLS') IS NULL EXEC ('CREATE SCHEMA PLS');
-GO
-IF SCHEMA_ID('intobj') IS NULL EXEC ('CREATE SCHEMA intobj');
-GO
-IF SCHEMA_ID('mda') IS NULL EXEC ('CREATE SCHEMA mda');
+USE InExpress2;
 GO
 
-/* Order matters when dropping: events -> orders -> products. */
-IF OBJECT_ID('PLS.PlsEvents', 'U') IS NOT NULL
-    DROP TABLE PLS.PlsEvents;
-IF OBJECT_ID('intobj.OrderHistory', 'U') IS NOT NULL
-    DROP TABLE intobj.OrderHistory;
-IF OBJECT_ID('mda.ManufacturedProducts', 'U') IS NOT NULL
-    DROP TABLE mda.ManufacturedProducts;
+/* ---- Drop the previous simulation objects -------------------------------- */
+DROP PROCEDURE IF EXISTS dbo.usp_ValidateCase;
+DROP TABLE IF EXISTS intobj.ConsolidatedHierarchies;
+DROP TABLE IF EXISTS intobj.Orders;
+DROP TABLE IF EXISTS intobj.OrdersHistory;
+DROP TABLE IF EXISTS intobj.OrderHistory;
+DROP TABLE IF EXISTS mda.ManufacturedProducts;
+DROP TABLE IF EXISTS PLS.PlsEvents;
+DROP TABLE IF EXISTS stg.CH;
+DROP TABLE IF EXISTS stg.MP;
+DROP TABLE IF EXISTS stg.OH;
+DROP TABLE IF EXISTS stg.Orders;
 GO
 
-/* The product master. Code is the "FA code" the app shows; Description is what
-   it shows next to it. Columns and types follow the real table. */
-CREATE TABLE [mda].[ManufacturedProducts]
-(
-    Id                  INT            NOT NULL CONSTRAINT PK_ManufacturedProducts PRIMARY KEY,
-    Code                NVARCHAR(40)   NOT NULL,          -- e.g. 'FAD81645.07' (the FA code)
-    Missing             INT            NOT NULL CONSTRAINT DF_MP_Missing DEFAULT (0),
-    RecordDate          DATETIME2(3)   NOT NULL CONSTRAINT DF_MP_RecordDate DEFAULT (SYSDATETIME()),
-    UpdateDate          DATETIME2(3)   NOT NULL CONSTRAINT DF_MP_UpdateDate DEFAULT (SYSDATETIME()),
-    Description         NVARCHAR(200)  NOT NULL,          -- e.g. 'MARLBORO RED 3.5 KS BOX 20'
-    MultiProduct        NVARCHAR(100)  NULL,
-    PropertiesXml       NVARCHAR(MAX)  NULL,
-    SettingsXml         NVARCHAR(MAX)  NULL,
-    AltCode1            NVARCHAR(40)   NULL,
-    MissingDependencies NVARCHAR(MAX)  NULL,
-    Version             INT            NOT NULL CONSTRAINT DF_MP_Version DEFAULT (1),
-    IsDisabled          BIT            NOT NULL CONSTRAINT DF_MP_IsDisabled DEFAULT (0)
+IF SCHEMA_ID('intobj') IS NULL EXEC('CREATE SCHEMA intobj');
+IF SCHEMA_ID('mda')    IS NULL EXEC('CREATE SCHEMA mda');
+IF SCHEMA_ID('stg')    IS NULL EXEC('CREATE SCHEMA stg');
+GO
+
+/* ---- staging: CHResult.csv (86 columns) ---- */
+CREATE TABLE [stg].[CH] (
+    [Id] NVARCHAR(MAX) NULL,
+    [Code] NVARCHAR(MAX) NULL,
+    [OrderId] NVARCHAR(MAX) NULL,
+    [CodeAppliedEmitted] NVARCHAR(MAX) NULL,
+    [AggregationEmitted] NVARCHAR(MAX) NULL,
+    [FinishedGoodEmitted] NVARCHAR(MAX) NULL,
+    [ConsolidationResultFlags] NVARCHAR(MAX) NULL,
+    [ConsolidationResultVersion] NVARCHAR(MAX) NULL,
+    [BlackListReason] NVARCHAR(MAX) NULL,
+    [HostId] NVARCHAR(MAX) NULL,
+    [ItemObjectTypeId] NVARCHAR(MAX) NULL,
+    [ContainsBaseUnit] NVARCHAR(MAX) NULL,
+    [Position] NVARCHAR(MAX) NULL,
+    [ParentId] NVARCHAR(MAX) NULL,
+    [ProductionLineId] NVARCHAR(MAX) NULL,
+    [ProductionCenterId] NVARCHAR(MAX) NULL,
+    [BatchId] NVARCHAR(MAX) NULL,
+    [FullCodeFormatId] NVARCHAR(MAX) NULL,
+    [AltCode1FormatId] NVARCHAR(MAX) NULL,
+    [AltCode2FormatId] NVARCHAR(MAX) NULL,
+    [AltCode3FormatId] NVARCHAR(MAX) NULL,
+    [AltCode4FormatId] NVARCHAR(MAX) NULL,
+    [ProductId] NVARCHAR(MAX) NULL,
+    [ManufacturedProductId] NVARCHAR(MAX) NULL,
+    [ProductDescriptionId] NVARCHAR(MAX) NULL,
+    [LotId] NVARCHAR(MAX) NULL,
+    [Variant] NVARCHAR(MAX) NULL,
+    [CodeDateType] NVARCHAR(MAX) NULL,
+    [RecordDate] NVARCHAR(MAX) NULL,
+    [ReferenceDate] NVARCHAR(MAX) NULL,
+    [CodeDate] NVARCHAR(MAX) NULL,
+    [ParentDate] NVARCHAR(MAX) NULL,
+    [CodeAppliedGuid] NVARCHAR(MAX) NULL,
+    [AggregationGuid] NVARCHAR(MAX) NULL,
+    [ConsAggrGuid] NVARCHAR(MAX) NULL,
+    [DisaggregationGuid] NVARCHAR(MAX) NULL,
+    [FinishedGoodGuid] NVARCHAR(MAX) NULL,
+    [FullCode] NVARCHAR(MAX) NULL,
+    [AltCode1] NVARCHAR(MAX) NULL,
+    [AltCode2] NVARCHAR(MAX) NULL,
+    [AltCode3] NVARCHAR(MAX) NULL,
+    [AltCode4] NVARCHAR(MAX) NULL,
+    [ValidationDate] NVARCHAR(MAX) NULL,
+    [AggregationDate] NVARCHAR(MAX) NULL,
+    [CodeAppliedDate] NVARCHAR(MAX) NULL,
+    [ConsAggrDate] NVARCHAR(MAX) NULL,
+    [DisaggregationDate] NVARCHAR(MAX) NULL,
+    [FinishedGoodDate] NVARCHAR(MAX) NULL,
+    [AggregationId] NVARCHAR(MAX) NULL,
+    [UnitId] NVARCHAR(MAX) NULL,
+    [SerialTypeId] NVARCHAR(MAX) NULL,
+    [SeqNumber] NVARCHAR(MAX) NULL,
+    [EventFormat] NVARCHAR(MAX) NULL,
+    [EventSize] NVARCHAR(MAX) NULL,
+    [StorageTypeId] NVARCHAR(MAX) NULL,
+    [EfficienciesJson] NVARCHAR(MAX) NULL,
+    [IntegrityJson] NVARCHAR(MAX) NULL,
+    [EventDataBin] NVARCHAR(MAX) NULL,
+    [EventDataTxt] NVARCHAR(MAX) NULL,
+    [EventDataXml] NVARCHAR(MAX) NULL,
+    [ComplianceBlackListReason] NVARCHAR(MAX) NULL,
+    [ManufacturingBlackListReason] NVARCHAR(MAX) NULL,
+    [UserAcknowledgedStatus] NVARCHAR(MAX) NULL,
+    [AlternateOrderId] NVARCHAR(MAX) NULL,
+    [RegulationStateUpdateDate] NVARCHAR(MAX) NULL,
+    [RegulationState] NVARCHAR(MAX) NULL,
+    [RegulationStateVersion] NVARCHAR(MAX) NULL,
+    [RegulationStateJson] NVARCHAR(MAX) NULL,
+    [PlsReceptionDate] NVARCHAR(MAX) NULL,
+    [CreationGuid] NVARCHAR(MAX) NULL,
+    [UpdateGuid] NVARCHAR(MAX) NULL,
+    [RegulationGuid] NVARCHAR(MAX) NULL,
+    [CodeExpiryDate] NVARCHAR(MAX) NULL,
+    [OrderVersion] NVARCHAR(MAX) NULL,
+    [MonitoredOrderId] NVARCHAR(MAX) NULL,
+    [CodeDistributedEmitted] NVARCHAR(MAX) NULL,
+    [ArchiveCycle] NVARCHAR(MAX) NULL,
+    [ArchiveDate] NVARCHAR(MAX) NULL,
+    [CodeMarkedGuid] NVARCHAR(MAX) NULL,
+    [CodeDistributedGuid] NVARCHAR(MAX) NULL,
+    [AggregationCycle] NVARCHAR(MAX) NULL,
+    [AggrAsChildGuid] NVARCHAR(MAX) NULL,
+    [CodeMarkedDate] NVARCHAR(MAX) NULL,
+    [CodeDistributedDate] NVARCHAR(MAX) NULL,
+    [ReadTimestampAsParent] NVARCHAR(MAX) NULL,
+    [ReadTimestampAsChild] NVARCHAR(MAX) NULL
 );
 GO
-CREATE UNIQUE INDEX UX_ManufacturedProducts_Code ON [mda].[ManufacturedProducts] (Code);
-GO
 
-/* The production order: ties an order number to the product it was made for.
-   One order number can exist in several versions (OrderVersion), so a lookup by
-   order number alone can return more than one row. */
-CREATE TABLE [intobj].[OrderHistory]
-(
-    Id                      INT            NOT NULL CONSTRAINT PK_OrderHistory PRIMARY KEY,
-    OrderVersion            INT            NOT NULL CONSTRAINT DF_OH_OrderVersion DEFAULT (1),
-    OrderNumber             INT            NOT NULL,
-    Missing                 INT            NOT NULL CONSTRAINT DF_OH_Missing DEFAULT (0),
-    HostId                  INT            NOT NULL,
-    OrderType               INT            NOT NULL,
-    EntryItemObjectTypeId   INT            NULL,
-    LeavingItemObjectTypeId INT            NULL,
-    RecordDate              DATETIME2(3)   NOT NULL CONSTRAINT DF_OH_RecordDate DEFAULT (SYSDATETIME()),
-    ProductionCenterId      INT            NOT NULL,      -- 700001 on site
-    ProductionLineId        INT            NOT NULL,      -- 800014 on site (NOT the FA code)
-    ManufacturedProductId   INT            NOT NULL,      -- -> mda.ManufacturedProducts.Id
-    MarketId                INT            NOT NULL,
-    [State]                 INT            NOT NULL,
-    StateDate               DATETIME2(3)   NOT NULL CONSTRAINT DF_OH_StateDate DEFAULT (SYSDATETIME()),
-    UpdateDate              DATETIME2(3)   NOT NULL CONSTRAINT DF_OH_UpdateDate DEFAULT (SYSDATETIME()),
-    PropertiesXml           NVARCHAR(MAX)  NULL,
-    SettingsXml             NVARCHAR(MAX)  NULL,
-    ProductDescriptionId    INT            NULL,
-    ProductCategoryId       INT            NULL,
-    RecipeDate              DATETIME2(3)   NULL,
-    CONSTRAINT FK_OrderHistory_ManufacturedProducts
-        FOREIGN KEY (ManufacturedProductId) REFERENCES [mda].[ManufacturedProducts] (Id)
+/* ---- staging: MPResult.csv (13 columns) ---- */
+CREATE TABLE [stg].[MP] (
+    [Id] NVARCHAR(MAX) NULL,
+    [Code] NVARCHAR(MAX) NULL,
+    [Missing] NVARCHAR(MAX) NULL,
+    [RecordDate] NVARCHAR(MAX) NULL,
+    [UpdateDate] NVARCHAR(MAX) NULL,
+    [Description] NVARCHAR(MAX) NULL,
+    [MultiProduct] NVARCHAR(MAX) NULL,
+    [PropertiesXml] NVARCHAR(MAX) NULL,
+    [SettingsXml] NVARCHAR(MAX) NULL,
+    [AltCode1] NVARCHAR(MAX) NULL,
+    [MissingDependencies] NVARCHAR(MAX) NULL,
+    [Version] NVARCHAR(MAX) NULL,
+    [IsDisabled] NVARCHAR(MAX) NULL
 );
 GO
-/* Exactly the index the procedure needs: find the order by number, already
-   sorted newest version first, with the product id included so no extra lookup. */
-CREATE INDEX IX_OrderHistory_OrderNumber
-    ON [intobj].[OrderHistory] (OrderNumber, OrderVersion DESC)
-    INCLUDE (ManufacturedProductId);
-GO
 
-/* The packing events. ParentOrFirstCode holds the case barcode we scan; the
-   event type we care about is 1. */
-CREATE TABLE [PLS].[PlsEvents]
-(
-    EventId           BIGINT       NOT NULL CONSTRAINT PK_PlsEvents PRIMARY KEY,
-    EventTypeId       INT          NOT NULL,
-    ParentOrFirstCode NVARCHAR(50) NOT NULL,   -- the case barcode
-    OrderNumber       INT          NOT NULL    -- -> intobj.OrderHistory.OrderNumber
+/* ---- staging: OHResult.csv (21 columns) ---- */
+CREATE TABLE [stg].[OH] (
+    [Id] NVARCHAR(MAX) NULL,
+    [OrderVersion] NVARCHAR(MAX) NULL,
+    [OrderNumber] NVARCHAR(MAX) NULL,
+    [Missing] NVARCHAR(MAX) NULL,
+    [HostId] NVARCHAR(MAX) NULL,
+    [OrderType] NVARCHAR(MAX) NULL,
+    [EntryItemObjectTypeId] NVARCHAR(MAX) NULL,
+    [LeavingItemObjectTypeId] NVARCHAR(MAX) NULL,
+    [RecordDate] NVARCHAR(MAX) NULL,
+    [ProductionCenterId] NVARCHAR(MAX) NULL,
+    [ProductionLineId] NVARCHAR(MAX) NULL,
+    [ManufacturedProductId] NVARCHAR(MAX) NULL,
+    [MarketId] NVARCHAR(MAX) NULL,
+    [State] NVARCHAR(MAX) NULL,
+    [StateDate] NVARCHAR(MAX) NULL,
+    [UpdateDate] NVARCHAR(MAX) NULL,
+    [PropertiesXml] NVARCHAR(MAX) NULL,
+    [SettingsXml] NVARCHAR(MAX) NULL,
+    [ProductDescriptionId] NVARCHAR(MAX) NULL,
+    [ProductCategoryId] NVARCHAR(MAX) NULL,
+    [RecipeDate] NVARCHAR(MAX) NULL
 );
 GO
-/* Exactly the index the procedure needs: one seek on the barcode, already
-   limited to the packing event type and sorted newest event first. */
-CREATE INDEX IX_PlsEvents_ParentOrFirstCode
-    ON [PLS].[PlsEvents] (ParentOrFirstCode, EventTypeId, EventId DESC)
-    INCLUDE (OrderNumber);
+
+/* ---- staging: OrdersResult.csv (21 columns) ---- */
+CREATE TABLE [stg].[Orders] (
+    [Id] NVARCHAR(MAX) NULL,
+    [OrderVersion] NVARCHAR(MAX) NULL,
+    [OrderNumber] NVARCHAR(MAX) NULL,
+    [Missing] NVARCHAR(MAX) NULL,
+    [HostId] NVARCHAR(MAX) NULL,
+    [OrderType] NVARCHAR(MAX) NULL,
+    [EntryItemObjectTypeId] NVARCHAR(MAX) NULL,
+    [LeavingItemObjectTypeId] NVARCHAR(MAX) NULL,
+    [RecordDate] NVARCHAR(MAX) NULL,
+    [ProductionCenterId] NVARCHAR(MAX) NULL,
+    [ProductionLineId] NVARCHAR(MAX) NULL,
+    [ManufacturedProductId] NVARCHAR(MAX) NULL,
+    [MarketId] NVARCHAR(MAX) NULL,
+    [State] NVARCHAR(MAX) NULL,
+    [StateDate] NVARCHAR(MAX) NULL,
+    [UpdateDate] NVARCHAR(MAX) NULL,
+    [PropertiesXml] NVARCHAR(MAX) NULL,
+    [SettingsXml] NVARCHAR(MAX) NULL,
+    [ProductDescriptionId] NVARCHAR(MAX) NULL,
+    [ProductCategoryId] NVARCHAR(MAX) NULL,
+    [RecipeDate] NVARCHAR(MAX) NULL
+);
 GO
 
-/* ---- 3. Seed data: the real row + the demo cases ---------------------------- */
-INSERT INTO [mda].[ManufacturedProducts]
-    (Id, Code, Description, RecordDate, UpdateDate, Version, Missing, IsDisabled) VALUES
-    (400174, N'FAD81645.07', N'MARLBORO RED 3.5 KS BOX 20',       '2026-02-15T22:19:06.906', '2026-02-15T22:19:06.906', 1, 0, 0),
-    (400175, N'FAD81645.08', N'MARLBORO GOLD 3.5 KS BOX 20',      '2026-02-15T22:20:11.220', '2026-02-15T22:20:11.220', 1, 0, 0),
-    (400176, N'FAD81645.09', N'MARLBORO ICE BLAST 3.5 KS BOX 20', '2026-02-15T22:21:45.500', '2026-02-15T22:21:45.500', 1, 0, 0),
-    (400177, N'FAD81645.10', N'FORTUNE RED 3.5 KS BOX 20',        '2026-02-15T22:22:12.100', '2026-02-15T22:22:12.100', 1, 0, 0),
-    (400178, N'FAD81645.11', N'PHILIP MORRIS BLUE 3.5 KS BOX 20', '2026-02-15T22:23:30.870', '2026-02-15T22:23:30.870', 1, 0, 0);
+BULK INSERT [stg].[CH]
+FROM 'C:\ProgramData\CCube\import\CHResult.csv'
+WITH (FORMAT = 'CSV', FIRSTROW = 2, FIELDQUOTE = '"', CODEPAGE = '65001', TABLOCK);
 GO
 
-/* Order 101433487 is the real one from site (HostId 184, line 800014).
-   Order 101433489 deliberately has TWO versions -> only the newest counts. */
-INSERT INTO [intobj].[OrderHistory]
-    (Id, OrderVersion, OrderNumber, HostId, OrderType, RecordDate,
-     ProductionCenterId, ProductionLineId, ManufacturedProductId, MarketId, [State], StateDate, UpdateDate) VALUES
-    (184,   1, 101433487, 184, 0, '2026-11-16T06:06:24.088', 700001, 800014, 400174, 500001, 0, '2026-11-16T06:06:24.088', '2026-11-16T06:06:24.088'),
-    (185,   1, 101433488, 184, 0, '2026-11-16T06:20:02.100', 700001, 800014, 400175, 500001, 0, '2026-11-16T06:20:02.100', '2026-11-16T06:20:02.100'),
-    (186,   1, 101433489, 184, 0, '2026-11-16T07:00:00.000', 700001, 800014, 400175, 500001, 0, '2026-11-16T07:00:00.000', '2026-11-16T07:00:00.000'),
-    (187,   2, 101433489, 184, 0, '2026-11-16T07:30:00.000', 700001, 800014, 400176, 500001, 0, '2026-11-16T07:30:00.000', '2026-11-16T07:30:00.000'),
-    (188,   1, 101433490, 184, 0, '2026-11-16T08:10:41.500', 700001, 800014, 400177, 500001, 0, '2026-11-16T08:10:41.500', '2026-11-16T08:10:41.500'),
-    (189,   1, 101433491, 184, 0, '2026-11-16T08:40:09.020', 700001, 800014, 400178, 500001, 0, '2026-11-16T08:40:09.020', '2026-11-16T08:40:09.020');
+BULK INSERT [stg].[MP]
+FROM 'C:\ProgramData\CCube\import\MPResult.csv'
+WITH (FORMAT = 'CSV', FIRSTROW = 2, FIELDQUOTE = '"', CODEPAGE = '65001', TABLOCK);
 GO
 
-/* THE DEMO CASES (docs/DEMO-BARCODES.md). Two label families:
-     - '010541070651885620891126112010MB340859xx' - the real label read on site
-     - '011046120000000X0000YY25092Z0000PPHHMMSS'  - the plant's older label style,
-       which carries a different Case Packer # (chars 33-34) per case             */
-INSERT INTO [PLS].[PlsEvents] (EventId, EventTypeId, ParentOrFirstCode, OrderNumber) VALUES
-    -- 1. the real barcode from site                                     -> GOOD, MARLBORO RED
-    (500000000044614541, 1, N'010541070651885620891126112010MB34085922', 101433487),
-    -- 2. plain second case                                              -> GOOD, MARLBORO GOLD
-    (500000000044614550, 1, N'010541070651885620891126112010MB34085923', 101433488),
-    -- 3. exists, but only as a DIFFERENT event type                     -> REJECT
-    (500000000044614555, 2, N'010541070651885620891126112010MB34085924', 101433488),
-    -- 4. order with two versions: the newest (v2) must win              -> GOOD, ICE BLAST
-    (500000000044614560, 1, N'010541070651885620891126112010MB34085925', 101433489),
-    -- 5. event points at an order that does not exist (orphan)          -> REJECT
-    (500000000044614565, 1, N'010541070651885620891126112010MB34085926', 999999999),
-    -- 6. two packing events: the newest EventId must win                -> GOOD, MARLBORO GOLD
-    (500000000044614570, 1, N'010541070651885620891126112010MB34085927', 101433490),
-    (500000000044614571, 1, N'010541070651885620891126112010MB34085927', 101433488),
-    -- 7. newest event orphaned, older event fine                        -> REJECT (no fallback)
-    (500000000044614580, 1, N'010541070651885620891126112010MB34085928', 101433488),
-    (500000000044614581, 1, N'010541070651885620891126112010MB34085928', 999999999),
-    -- 8-12. demo labels: Case Packer 11..15, one per product            -> GOOD
-    (500000000044614590, 1, N'0110461200000001000001250921000011143005', 101433487),
-    (500000000044614591, 1, N'0110461200000002000002250921000012143009', 101433488),
-    (500000000044614592, 1, N'0110461200000003000003250920000013223000', 101433489),
-    (500000000044614593, 1, N'0110461200000004000004250921000014230015', 101433490),
-    (500000000044614594, 1, N'0110461200000005000005250921000015233018', 101433491),
-    -- 13. demo label, Case Packer 16: only a non-packing event exists   -> REJECT
-    (500000000044614595, 2, N'0110461200000006000006250921000016233022', 101433488),
-    -- 14. demo label, Case Packer 17: packing event, order missing      -> REJECT
-    (500000000044614596, 1, N'0110461200000007000007250921000017233025', 999999999),
-    -- 15. demo label, Case Packer 18: newest event orphaned, older fine -> REJECT (no fallback)
-    (500000000044614597, 1, N'0110461200000008000008250921000018233028', 101433487),
-    (500000000044614598, 1, N'0110461200000008000008250921000018233028', 999999999);
-    -- 16. demo label, Case Packer 19 ('...000009...1933031') is deliberately
-    --     NOT in InExpress -> REJECT
+BULK INSERT [stg].[OH]
+FROM 'C:\ProgramData\CCube\import\OHResult.csv'
+WITH (FORMAT = 'CSV', FIRSTROW = 2, FIELDQUOTE = '"', CODEPAGE = '65001', TABLOCK);
 GO
 
-PRINT 'Created and seeded PLS.PlsEvents, intobj.OrderHistory, mda.ManufacturedProducts.';
+BULK INSERT [stg].[Orders]
+FROM 'C:\ProgramData\CCube\import\OrdersResult.csv'
+WITH (FORMAT = 'CSV', FIRSTROW = 2, FIELDQUOTE = '"', CODEPAGE = '65001', TABLOCK);
 GO
 
-/* ---- 4. The validate procedure (same body as docs/inexpress/usp_ValidateCase.sql) -- */
-CREATE OR ALTER PROCEDURE [dbo].[usp_ValidateCase]
-    @Barcode NVARCHAR(50)              -- the case barcode as scanned; must be named @Barcode
-AS
-BEGIN
-    SET NOCOUNT ON;
-
-    DECLARE @CaseEventTypeId INT = 1;  -- 1 = the packing event that carries the case barcode
-
-    /* Three index seeks: newest event -> newest order version -> product.
-       The event is pinned in its own TOP (1) so we never look at more than one
-       event (see the note at the bottom of this file). */
-    SELECT
-        p.[OrderNumber] AS Id,
-        m.[Description] AS ProductDescription,
-        m.[Code]        AS FaCode,
-        CAST(1 AS BIT)  AS IsValid
-    FROM
-    (
-        SELECT TOP (1) e.[OrderNumber]
-        FROM [PLS].[PlsEvents] AS e
-        WHERE e.[ParentOrFirstCode] = @Barcode
-          AND e.[EventTypeId]       = @CaseEventTypeId
-        ORDER BY e.[EventId] DESC
-    ) AS p
-    CROSS APPLY
-    (
-        SELECT TOP (1) o.[ManufacturedProductId]
-        FROM [intobj].[OrderHistory] AS o
-        WHERE o.[OrderNumber] = p.[OrderNumber]
-        ORDER BY o.[OrderVersion] DESC, o.[Id] DESC
-    ) AS o
-    INNER JOIN [mda].[ManufacturedProducts] AS m
-            ON m.[Id] = o.[ManufacturedProductId];
-
-    IF @@ROWCOUNT = 0
-    BEGIN
-        SELECT CAST(NULL AS INT)           AS Id,
-               CAST(NULL AS NVARCHAR(200)) AS ProductDescription,
-               CAST(NULL AS NVARCHAR(60))  AS FaCode,
-               CAST(0 AS BIT)              AS IsValid;
-    END
-END
+/* ---- intobj.ConsolidatedHierarchies ---- */
+CREATE TABLE [intobj].[ConsolidatedHierarchies] (
+    [Id] BIGINT NOT NULL,
+    [Code] NVARCHAR(100) NULL,
+    [OrderId] INT NULL,
+    [CodeAppliedEmitted] BIT NULL,
+    [AggregationEmitted] BIT NULL,
+    [FinishedGoodEmitted] BIT NULL,
+    [ConsolidationResultFlags] INT NULL,
+    [ConsolidationResultVersion] INT NULL,
+    [BlackListReason] INT NULL,
+    [HostId] INT NULL,
+    [ItemObjectTypeId] INT NULL,
+    [ContainsBaseUnit] BIT NULL,
+    [Position] INT NULL,
+    [ParentId] BIGINT NULL,
+    [ProductionLineId] INT NULL,
+    [ProductionCenterId] INT NULL,
+    [BatchId] INT NULL,
+    [FullCodeFormatId] INT NULL,
+    [AltCode1FormatId] INT NULL,
+    [AltCode2FormatId] INT NULL,
+    [AltCode3FormatId] INT NULL,
+    [AltCode4FormatId] INT NULL,
+    [ProductId] INT NULL,
+    [ManufacturedProductId] INT NULL,
+    [ProductDescriptionId] INT NULL,
+    [LotId] INT NULL,
+    [Variant] INT NULL,
+    [CodeDateType] INT NULL,
+    [RecordDate] DATETIMEOFFSET(3) NULL,
+    [ReferenceDate] DATETIMEOFFSET(3) NULL,
+    [CodeDate] DATETIMEOFFSET(3) NULL,
+    [ParentDate] DATETIMEOFFSET(3) NULL,
+    [CodeAppliedGuid] UNIQUEIDENTIFIER NULL,
+    [AggregationGuid] UNIQUEIDENTIFIER NULL,
+    [ConsAggrGuid] UNIQUEIDENTIFIER NULL,
+    [DisaggregationGuid] UNIQUEIDENTIFIER NULL,
+    [FinishedGoodGuid] UNIQUEIDENTIFIER NULL,
+    [FullCode] NVARCHAR(100) NULL,
+    [AltCode1] NVARCHAR(100) NULL,
+    [AltCode2] NVARCHAR(100) NULL,
+    [AltCode3] NVARCHAR(100) NULL,
+    [AltCode4] NVARCHAR(100) NULL,
+    [ValidationDate] DATETIMEOFFSET(3) NULL,
+    [AggregationDate] DATETIMEOFFSET(3) NULL,
+    [CodeAppliedDate] DATETIMEOFFSET(3) NULL,
+    [ConsAggrDate] DATETIMEOFFSET(3) NULL,
+    [DisaggregationDate] DATETIMEOFFSET(3) NULL,
+    [FinishedGoodDate] DATETIMEOFFSET(3) NULL,
+    [AggregationId] BIGINT NULL,
+    [UnitId] BIGINT NULL,
+    [SerialTypeId] INT NULL,
+    [SeqNumber] INT NULL,
+    [EventFormat] INT NULL,
+    [EventSize] INT NULL,
+    [StorageTypeId] INT NULL,
+    [EfficienciesJson] NVARCHAR(MAX) NULL,
+    [IntegrityJson] NVARCHAR(MAX) NULL,
+    [EventDataBin] VARBINARY(MAX) NULL,
+    [EventDataTxt] NVARCHAR(MAX) NULL,
+    [EventDataXml] NVARCHAR(MAX) NULL,
+    [ComplianceBlackListReason] INT NULL,
+    [ManufacturingBlackListReason] INT NULL,
+    [UserAcknowledgedStatus] INT NULL,
+    [AlternateOrderId] INT NULL,
+    [RegulationStateUpdateDate] DATETIMEOFFSET(3) NULL,
+    [RegulationState] INT NULL,
+    [RegulationStateVersion] INT NULL,
+    [RegulationStateJson] NVARCHAR(MAX) NULL,
+    [PlsReceptionDate] DATETIMEOFFSET(3) NULL,
+    [CreationGuid] UNIQUEIDENTIFIER NULL,
+    [UpdateGuid] UNIQUEIDENTIFIER NULL,
+    [RegulationGuid] UNIQUEIDENTIFIER NULL,
+    [CodeExpiryDate] DATETIMEOFFSET(3) NULL,
+    [OrderVersion] INT NULL,
+    [MonitoredOrderId] INT NULL,
+    [CodeDistributedEmitted] BIT NULL,
+    [ArchiveCycle] INT NULL,
+    [ArchiveDate] DATETIMEOFFSET(3) NULL,
+    [CodeMarkedGuid] UNIQUEIDENTIFIER NULL,
+    [CodeDistributedGuid] UNIQUEIDENTIFIER NULL,
+    [AggregationCycle] INT NULL,
+    [AggrAsChildGuid] UNIQUEIDENTIFIER NULL,
+    [CodeMarkedDate] DATETIMEOFFSET(3) NULL,
+    [CodeDistributedDate] DATETIMEOFFSET(3) NULL,
+    [ReadTimestampAsParent] DATETIMEOFFSET(3) NULL,
+    [ReadTimestampAsChild] DATETIMEOFFSET(3) NULL,
+    CONSTRAINT [PK_ConsolidatedHierarchies] PRIMARY KEY ([Id])
+);
 GO
 
-PRINT 'Created/updated dbo.usp_ValidateCase.';
+/* ---- mda.ManufacturedProducts ---- */
+CREATE TABLE [mda].[ManufacturedProducts] (
+    [Id] INT NOT NULL,
+    [Code] NVARCHAR(100) NULL,
+    [Missing] INT NULL,
+    [RecordDate] DATETIMEOFFSET(3) NULL,
+    [UpdateDate] DATETIMEOFFSET(3) NULL,
+    [Description] NVARCHAR(200) NULL,
+    [MultiProduct] INT NULL,
+    [PropertiesXml] NVARCHAR(MAX) NULL,
+    [SettingsXml] NVARCHAR(MAX) NULL,
+    [AltCode1] NVARCHAR(100) NULL,
+    [MissingDependencies] INT NULL,
+    [Version] INT NULL,
+    [IsDisabled] BIT NULL,
+    CONSTRAINT [PK_ManufacturedProducts] PRIMARY KEY ([Id])
+);
 GO
 
-/* ---- 5. The test calls ---------------------------------------------------- */
-PRINT '--- 1. Real case from site (GOOD, Id 101433487, FAD81645.07, MARLBORO RED)';
-EXEC [dbo].[usp_ValidateCase] @Barcode = N'010541070651885620891126112010MB34085922';
-
-PRINT '--- 2. Demo label, packer 11 (GOOD, MARLBORO RED)';
-EXEC [dbo].[usp_ValidateCase] @Barcode = N'0110461200000001000001250921000011143005';
-
-PRINT '--- 3. Demo label, packer 12 (GOOD, MARLBORO GOLD)';
-EXEC [dbo].[usp_ValidateCase] @Barcode = N'0110461200000002000002250921000012143009';
-
-PRINT '--- 4. Demo label, packer 13 (GOOD, ICE BLAST - newest order version wins)';
-EXEC [dbo].[usp_ValidateCase] @Barcode = N'0110461200000003000003250920000013223000';
-
-PRINT '--- 5. Demo label, packer 14 (GOOD, FORTUNE RED)';
-EXEC [dbo].[usp_ValidateCase] @Barcode = N'0110461200000004000004250921000014230015';
-
-PRINT '--- 6. Demo label, packer 15 (GOOD, PHILIP MORRIS BLUE)';
-EXEC [dbo].[usp_ValidateCase] @Barcode = N'0110461200000005000005250921000015233018';
-
-PRINT '--- 7. Demo label, packer 16 - only a non-packing event (REJECT)';
-EXEC [dbo].[usp_ValidateCase] @Barcode = N'0110461200000006000006250921000016233022';
-
-PRINT '--- 8. Demo label, packer 17 - packing event, order missing (REJECT)';
-EXEC [dbo].[usp_ValidateCase] @Barcode = N'0110461200000007000007250921000017233025';
-
-PRINT '--- 9. Demo label, packer 18 - newest event orphaned, older fine (REJECT, no fallback)';
-EXEC [dbo].[usp_ValidateCase] @Barcode = N'0110461200000008000008250921000018233028';
-
-PRINT '--- 10. Demo label, packer 19 - barcode InExpress never saw (REJECT)';
-EXEC [dbo].[usp_ValidateCase] @Barcode = N'0110461200000009000009250921000019233031';
-
-PRINT '--- 11. Unknown barcode (REJECT)';
-EXEC [dbo].[usp_ValidateCase] @Barcode = N'0000000000000000000000000000000000000000';
-
-PRINT '--- 12. Two events, newest wins (GOOD, MARLBORO GOLD - not FORTUNE RED)';
-EXEC [dbo].[usp_ValidateCase] @Barcode = N'010541070651885620891126112010MB34085927';
+/* ---- intobj.OrdersHistory ---- */
+CREATE TABLE [intobj].[OrdersHistory] (
+    [Id] INT NOT NULL,
+    [OrderVersion] INT NOT NULL,
+    [OrderNumber] INT NULL,
+    [Missing] INT NULL,
+    [HostId] INT NULL,
+    [OrderType] INT NULL,
+    [EntryItemObjectTypeId] INT NULL,
+    [LeavingItemObjectTypeId] INT NULL,
+    [RecordDate] DATETIMEOFFSET(3) NULL,
+    [ProductionCenterId] INT NULL,
+    [ProductionLineId] INT NULL,
+    [ManufacturedProductId] INT NULL,
+    [MarketId] INT NULL,
+    [State] INT NULL,
+    [StateDate] DATETIMEOFFSET(3) NULL,
+    [UpdateDate] DATETIMEOFFSET(3) NULL,
+    [PropertiesXml] NVARCHAR(MAX) NULL,
+    [SettingsXml] NVARCHAR(MAX) NULL,
+    [ProductDescriptionId] INT NULL,
+    [ProductCategoryId] INT NULL,
+    [RecipeDate] DATETIMEOFFSET(3) NULL,
+    CONSTRAINT [PK_OrdersHistory] PRIMARY KEY ([Id], [OrderVersion])
+);
 GO
 
-/* ---- 6. Why this shape instead of one plain INNER JOIN --------------------
-   A plain join on OrderNumber multiplies rows when an order has several
-   versions. Order 101433489 has two, so this query returns TWO rows with two
-   different products - the OLD product is a real possibility, not a
-   theoretical one:                                                              */
-PRINT '--- Plain INNER JOIN on the 2-version order (WRONG: returns 2 rows, old product too)';
-SELECT p.[OrderNumber] AS Id, m.[Code] AS FaCode, o.[OrderVersion]
-FROM [PLS].[PlsEvents] AS p
-INNER JOIN [intobj].[OrderHistory] AS o ON o.[OrderNumber] = p.[OrderNumber]
-INNER JOIN [mda].[ManufacturedProducts] AS m ON m.[Id] = o.[ManufacturedProductId]
-WHERE p.[ParentOrFirstCode] = N'0110461200000003000003250920000013223000'
-  AND p.[EventTypeId] = 1;
-
-/* And on a barcode with two events, a plain join also answers from the OLDER
-   event when the newest event's order is gone - which would PASS a case that
-   should be rejected:                                                          */
-PRINT '--- Plain INNER JOIN with an orphaned newest event (WRONG: answers from the old event)';
-SELECT p.[EventId], p.[OrderNumber] AS Id, m.[Code] AS FaCode
-FROM [PLS].[PlsEvents] AS p
-INNER JOIN [intobj].[OrderHistory] AS o ON o.[OrderNumber] = p.[OrderNumber]
-INNER JOIN [mda].[ManufacturedProducts] AS m ON m.[Id] = o.[ManufacturedProductId]
-WHERE p.[ParentOrFirstCode] = N'0110461200000008000008250921000018233028'
-  AND p.[EventTypeId] = 1
-ORDER BY p.[EventId] DESC;
+/* ---- intobj.Orders ---- */
+CREATE TABLE [intobj].[Orders] (
+    [Id] INT NOT NULL,
+    [OrderVersion] INT NULL,
+    [OrderNumber] INT NULL,
+    [Missing] INT NULL,
+    [HostId] INT NULL,
+    [OrderType] INT NULL,
+    [EntryItemObjectTypeId] INT NULL,
+    [LeavingItemObjectTypeId] INT NULL,
+    [RecordDate] DATETIMEOFFSET(3) NULL,
+    [ProductionCenterId] INT NULL,
+    [ProductionLineId] INT NULL,
+    [ManufacturedProductId] INT NULL,
+    [MarketId] INT NULL,
+    [State] INT NULL,
+    [StateDate] DATETIMEOFFSET(3) NULL,
+    [UpdateDate] DATETIMEOFFSET(3) NULL,
+    [PropertiesXml] NVARCHAR(MAX) NULL,
+    [SettingsXml] NVARCHAR(MAX) NULL,
+    [ProductDescriptionId] INT NULL,
+    [ProductCategoryId] INT NULL,
+    [RecipeDate] DATETIMEOFFSET(3) NULL,
+    CONSTRAINT [PK_Orders] PRIMARY KEY ([Id])
+);
 GO
+
+INSERT INTO [intobj].[ConsolidatedHierarchies] ([Id], [Code], [OrderId], [CodeAppliedEmitted], [AggregationEmitted], [FinishedGoodEmitted], [ConsolidationResultFlags], [ConsolidationResultVersion], [BlackListReason], [HostId], [ItemObjectTypeId], [ContainsBaseUnit], [Position], [ParentId], [ProductionLineId], [ProductionCenterId], [BatchId], [FullCodeFormatId], [AltCode1FormatId], [AltCode2FormatId], [AltCode3FormatId], [AltCode4FormatId], [ProductId], [ManufacturedProductId], [ProductDescriptionId], [LotId], [Variant], [CodeDateType], [RecordDate], [ReferenceDate], [CodeDate], [ParentDate], [CodeAppliedGuid], [AggregationGuid], [ConsAggrGuid], [DisaggregationGuid], [FinishedGoodGuid], [FullCode], [AltCode1], [AltCode2], [AltCode3], [AltCode4], [ValidationDate], [AggregationDate], [CodeAppliedDate], [ConsAggrDate], [DisaggregationDate], [FinishedGoodDate], [AggregationId], [UnitId], [SerialTypeId], [SeqNumber], [EventFormat], [EventSize], [StorageTypeId], [EfficienciesJson], [IntegrityJson], [EventDataBin], [EventDataTxt], [EventDataXml], [ComplianceBlackListReason], [ManufacturingBlackListReason], [UserAcknowledgedStatus], [AlternateOrderId], [RegulationStateUpdateDate], [RegulationState], [RegulationStateVersion], [RegulationStateJson], [PlsReceptionDate], [CreationGuid], [UpdateGuid], [RegulationGuid], [CodeExpiryDate], [OrderVersion], [MonitoredOrderId], [CodeDistributedEmitted], [ArchiveCycle], [ArchiveDate], [CodeMarkedGuid], [CodeDistributedGuid], [AggregationCycle], [AggrAsChildGuid], [CodeMarkedDate], [CodeDistributedDate], [ReadTimestampAsParent], [ReadTimestampAsChild])
+SELECT
+    TRY_CONVERT(BIGINT, NULLIF(NULLIF([Id], 'NULL'), '')),
+    TRY_CONVERT(NVARCHAR(100), NULLIF(NULLIF([Code], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([OrderId], 'NULL'), '')),
+    TRY_CONVERT(BIT, NULLIF(NULLIF([CodeAppliedEmitted], 'NULL'), '')),
+    TRY_CONVERT(BIT, NULLIF(NULLIF([AggregationEmitted], 'NULL'), '')),
+    TRY_CONVERT(BIT, NULLIF(NULLIF([FinishedGoodEmitted], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([ConsolidationResultFlags], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([ConsolidationResultVersion], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([BlackListReason], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([HostId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([ItemObjectTypeId], 'NULL'), '')),
+    TRY_CONVERT(BIT, NULLIF(NULLIF([ContainsBaseUnit], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([Position], 'NULL'), '')),
+    TRY_CONVERT(BIGINT, NULLIF(NULLIF([ParentId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([ProductionLineId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([ProductionCenterId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([BatchId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([FullCodeFormatId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([AltCode1FormatId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([AltCode2FormatId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([AltCode3FormatId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([AltCode4FormatId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([ProductId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([ManufacturedProductId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([ProductDescriptionId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([LotId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([Variant], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([CodeDateType], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([RecordDate], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([ReferenceDate], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([CodeDate], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([ParentDate], 'NULL'), '')),
+    TRY_CONVERT(UNIQUEIDENTIFIER, NULLIF(NULLIF([CodeAppliedGuid], 'NULL'), '')),
+    TRY_CONVERT(UNIQUEIDENTIFIER, NULLIF(NULLIF([AggregationGuid], 'NULL'), '')),
+    TRY_CONVERT(UNIQUEIDENTIFIER, NULLIF(NULLIF([ConsAggrGuid], 'NULL'), '')),
+    TRY_CONVERT(UNIQUEIDENTIFIER, NULLIF(NULLIF([DisaggregationGuid], 'NULL'), '')),
+    TRY_CONVERT(UNIQUEIDENTIFIER, NULLIF(NULLIF([FinishedGoodGuid], 'NULL'), '')),
+    TRY_CONVERT(NVARCHAR(100), NULLIF(NULLIF([FullCode], 'NULL'), '')),
+    TRY_CONVERT(NVARCHAR(100), NULLIF(NULLIF([AltCode1], 'NULL'), '')),
+    TRY_CONVERT(NVARCHAR(100), NULLIF(NULLIF([AltCode2], 'NULL'), '')),
+    TRY_CONVERT(NVARCHAR(100), NULLIF(NULLIF([AltCode3], 'NULL'), '')),
+    TRY_CONVERT(NVARCHAR(100), NULLIF(NULLIF([AltCode4], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([ValidationDate], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([AggregationDate], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([CodeAppliedDate], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([ConsAggrDate], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([DisaggregationDate], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([FinishedGoodDate], 'NULL'), '')),
+    TRY_CONVERT(BIGINT, NULLIF(NULLIF([AggregationId], 'NULL'), '')),
+    TRY_CONVERT(BIGINT, NULLIF(NULLIF([UnitId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([SerialTypeId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([SeqNumber], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([EventFormat], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([EventSize], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([StorageTypeId], 'NULL'), '')),
+    TRY_CONVERT(NVARCHAR(MAX), NULLIF(NULLIF([EfficienciesJson], 'NULL'), '')),
+    TRY_CONVERT(NVARCHAR(MAX), NULLIF(NULLIF([IntegrityJson], 'NULL'), '')),
+    TRY_CONVERT(VARBINARY(MAX), NULLIF(NULLIF([EventDataBin], 'NULL'), '')),
+    TRY_CONVERT(NVARCHAR(MAX), NULLIF(NULLIF([EventDataTxt], 'NULL'), '')),
+    TRY_CONVERT(NVARCHAR(MAX), NULLIF(NULLIF([EventDataXml], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([ComplianceBlackListReason], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([ManufacturingBlackListReason], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([UserAcknowledgedStatus], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([AlternateOrderId], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([RegulationStateUpdateDate], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([RegulationState], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([RegulationStateVersion], 'NULL'), '')),
+    TRY_CONVERT(NVARCHAR(MAX), NULLIF(NULLIF([RegulationStateJson], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([PlsReceptionDate], 'NULL'), '')),
+    TRY_CONVERT(UNIQUEIDENTIFIER, NULLIF(NULLIF([CreationGuid], 'NULL'), '')),
+    TRY_CONVERT(UNIQUEIDENTIFIER, NULLIF(NULLIF([UpdateGuid], 'NULL'), '')),
+    TRY_CONVERT(UNIQUEIDENTIFIER, NULLIF(NULLIF([RegulationGuid], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([CodeExpiryDate], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([OrderVersion], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([MonitoredOrderId], 'NULL'), '')),
+    TRY_CONVERT(BIT, NULLIF(NULLIF([CodeDistributedEmitted], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([ArchiveCycle], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([ArchiveDate], 'NULL'), '')),
+    TRY_CONVERT(UNIQUEIDENTIFIER, NULLIF(NULLIF([CodeMarkedGuid], 'NULL'), '')),
+    TRY_CONVERT(UNIQUEIDENTIFIER, NULLIF(NULLIF([CodeDistributedGuid], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([AggregationCycle], 'NULL'), '')),
+    TRY_CONVERT(UNIQUEIDENTIFIER, NULLIF(NULLIF([AggrAsChildGuid], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([CodeMarkedDate], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([CodeDistributedDate], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([ReadTimestampAsParent], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([ReadTimestampAsChild], 'NULL'), ''))
+FROM [stg].[CH];
+GO
+
+INSERT INTO [mda].[ManufacturedProducts] ([Id], [Code], [Missing], [RecordDate], [UpdateDate], [Description], [MultiProduct], [PropertiesXml], [SettingsXml], [AltCode1], [MissingDependencies], [Version], [IsDisabled])
+SELECT
+    TRY_CONVERT(INT, NULLIF(NULLIF([Id], 'NULL'), '')),
+    TRY_CONVERT(NVARCHAR(100), NULLIF(NULLIF([Code], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([Missing], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([RecordDate], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([UpdateDate], 'NULL'), '')),
+    TRY_CONVERT(NVARCHAR(200), NULLIF(NULLIF([Description], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([MultiProduct], 'NULL'), '')),
+    TRY_CONVERT(NVARCHAR(MAX), NULLIF(NULLIF([PropertiesXml], 'NULL'), '')),
+    TRY_CONVERT(NVARCHAR(MAX), NULLIF(NULLIF([SettingsXml], 'NULL'), '')),
+    TRY_CONVERT(NVARCHAR(100), NULLIF(NULLIF([AltCode1], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([MissingDependencies], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([Version], 'NULL'), '')),
+    TRY_CONVERT(BIT, NULLIF(NULLIF([IsDisabled], 'NULL'), ''))
+FROM [stg].[MP];
+GO
+
+INSERT INTO [intobj].[OrdersHistory] ([Id], [OrderVersion], [OrderNumber], [Missing], [HostId], [OrderType], [EntryItemObjectTypeId], [LeavingItemObjectTypeId], [RecordDate], [ProductionCenterId], [ProductionLineId], [ManufacturedProductId], [MarketId], [State], [StateDate], [UpdateDate], [PropertiesXml], [SettingsXml], [ProductDescriptionId], [ProductCategoryId], [RecipeDate])
+SELECT
+    TRY_CONVERT(INT, NULLIF(NULLIF([Id], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([OrderVersion], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([OrderNumber], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([Missing], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([HostId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([OrderType], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([EntryItemObjectTypeId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([LeavingItemObjectTypeId], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([RecordDate], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([ProductionCenterId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([ProductionLineId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([ManufacturedProductId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([MarketId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([State], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([StateDate], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([UpdateDate], 'NULL'), '')),
+    TRY_CONVERT(NVARCHAR(MAX), NULLIF(NULLIF([PropertiesXml], 'NULL'), '')),
+    TRY_CONVERT(NVARCHAR(MAX), NULLIF(NULLIF([SettingsXml], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([ProductDescriptionId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([ProductCategoryId], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([RecipeDate], 'NULL'), ''))
+FROM [stg].[OH];
+GO
+
+INSERT INTO [intobj].[Orders] ([Id], [OrderVersion], [OrderNumber], [Missing], [HostId], [OrderType], [EntryItemObjectTypeId], [LeavingItemObjectTypeId], [RecordDate], [ProductionCenterId], [ProductionLineId], [ManufacturedProductId], [MarketId], [State], [StateDate], [UpdateDate], [PropertiesXml], [SettingsXml], [ProductDescriptionId], [ProductCategoryId], [RecipeDate])
+SELECT
+    TRY_CONVERT(INT, NULLIF(NULLIF([Id], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([OrderVersion], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([OrderNumber], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([Missing], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([HostId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([OrderType], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([EntryItemObjectTypeId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([LeavingItemObjectTypeId], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([RecordDate], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([ProductionCenterId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([ProductionLineId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([ManufacturedProductId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([MarketId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([State], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([StateDate], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([UpdateDate], 'NULL'), '')),
+    TRY_CONVERT(NVARCHAR(MAX), NULLIF(NULLIF([PropertiesXml], 'NULL'), '')),
+    TRY_CONVERT(NVARCHAR(MAX), NULLIF(NULLIF([SettingsXml], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([ProductDescriptionId], 'NULL'), '')),
+    TRY_CONVERT(INT, NULLIF(NULLIF([ProductCategoryId], 'NULL'), '')),
+    TRY_CONVERT(DATETIMEOFFSET(3), NULLIF(NULLIF([RecipeDate], 'NULL'), ''))
+FROM [stg].[Orders];
+GO
+
+/* ---- The one index the validation procedure seeks on ---------------------- */
+-- barcode -> case row. Without it every scan would read the whole table.
+CREATE INDEX IX_CH_AltCode1 ON [intobj].[ConsolidatedHierarchies]
+    ([AltCode1], [ItemObjectTypeId])
+    INCLUDE ([OrderId], [ValidationDate], [ConsolidationResultFlags], [BlackListReason]);
+GO
+
+DROP TABLE [stg].[CH];
+DROP TABLE [stg].[MP];
+DROP TABLE [stg].[OH];
+DROP TABLE [stg].[Orders];
+GO
+
+/* ---- Extra LOCAL demo cases (NOT from PMFTC's export) ---------------------
+   Three copies of one real case, with a different time in the barcode, so the
+   demo can also show a REJECT. The export itself only contains valid cases.
+
+       ...10MB45105301   blacklisted                -> REJECT
+       ...10MB45105302   consolidation not complete -> REJECT
+       ...10MB45105303   points at a missing order  -> REJECT (fail-safe)
+
+   Delete this block if you want the clean PMFTC export only.
+   -------------------------------------------------------------------------- */
+DECLARE @BaseBarcode NVARCHAR(50) = N'010541070651885620891126111910MB45105249';
+
+-- 1. Blacklisted (BlackListReason > 0).
+INSERT INTO [intobj].[ConsolidatedHierarchies]
+    ([Id], [Code], [OrderId], [ItemObjectTypeId], [AltCode1], [FullCode],
+     [ValidationDate], [ConsolidationResultFlags], [BlackListReason],
+     [ManufacturedProductId], [RecordDate])
+SELECT 300000000099999001, [Code], [OrderId], 3,
+       N'010541070651885620891126111910MB45105301', [FullCode],
+       SYSDATETIMEOFFSET(), 1, 7, [ManufacturedProductId], SYSDATETIMEOFFSET()
+FROM [intobj].[ConsolidatedHierarchies] WHERE [AltCode1] = @BaseBarcode;
+
+-- 2. Consolidation not complete (ConsolidationResultFlags bit 1 cleared).
+INSERT INTO [intobj].[ConsolidatedHierarchies]
+    ([Id], [Code], [OrderId], [ItemObjectTypeId], [AltCode1], [FullCode],
+     [ValidationDate], [ConsolidationResultFlags], [BlackListReason],
+     [ManufacturedProductId], [RecordDate])
+SELECT 300000000099999002, [Code], [OrderId], 3,
+       N'010541070651885620891126111910MB45105302', [FullCode],
+       SYSDATETIMEOFFSET(), 0, 0, [ManufacturedProductId], SYSDATETIMEOFFSET()
+FROM [intobj].[ConsolidatedHierarchies] WHERE [AltCode1] = @BaseBarcode;
+
+-- 3. Order does not exist (an orphaned case).
+INSERT INTO [intobj].[ConsolidatedHierarchies]
+    ([Id], [Code], [OrderId], [ItemObjectTypeId], [AltCode1], [FullCode],
+     [ValidationDate], [ConsolidationResultFlags], [BlackListReason],
+     [ManufacturedProductId], [RecordDate])
+SELECT 300000000099999003, [Code], 999999, 3,
+       N'010541070651885620891126111910MB45105303', [FullCode],
+       SYSDATETIMEOFFSET(), 1, 0, [ManufacturedProductId], SYSDATETIMEOFFSET()
+FROM [intobj].[ConsolidatedHierarchies] WHERE [AltCode1] = @BaseBarcode;
+GO
+
+/* ---- Did it load? --------------------------------------------------------- */
+SELECT 'intobj.ConsolidatedHierarchies' AS [table], COUNT(*) AS [rows]
+  FROM [intobj].[ConsolidatedHierarchies]
+UNION ALL SELECT 'intobj.Orders',          COUNT(*) FROM [intobj].[Orders]
+UNION ALL SELECT 'intobj.OrdersHistory',   COUNT(*) FROM [intobj].[OrdersHistory]
+UNION ALL SELECT 'mda.ManufacturedProducts', COUNT(*) FROM [mda].[ManufacturedProducts];
+GO
+
+PRINT 'Loaded. Next: run docs\inexpress\usp_ValidateCase.sql to install the procedure.';
+
+

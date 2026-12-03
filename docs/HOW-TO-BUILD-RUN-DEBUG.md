@@ -38,8 +38,9 @@ If it fails, read the red text — it names the **file and line number**. Click 
   ```
 To try it with no hardware (no PLC), use **Manual Scan** on the run screen: type or scan a barcode
 and it goes through the same validate → display → save path without touching the PLC. It still
-needs a working InExpress connection — for a laptop, run `database\02-inexpress-validate.sql` on a
-local `InExpress2` database to get one.
+needs a working InExpress connection — for a laptop, run `database\02-inexpress-validate.sql` and then
+`docs\inexpress\usp_ValidateCase.sql` on a local `InExpress2` database to get one (the CSV exports it
+loads live in `database\exports\`).
 
 ## 4. Debug it (find out *why* something breaks)
 

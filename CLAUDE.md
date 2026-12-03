@@ -62,7 +62,7 @@ This is a C# rebuild of the original VB.NET app (`C:\Users\Asus\Projects\CCubev1
 | `Core/`      | The logic: `ScanEngine` (the loop), `Validation`, `HealthMonitor`, `Settings*`, `AuthService`, `CredentialProtector`, `ConnectionTester`, `AppLog`.                                                                                                                                                  |
 | `Data/`      | SQL seams: `IValidator`+`InExpressValidator` (the validate SP call → `CaseResult`), `IHistorySink` with `SqlHistoryRepository` (INSERT ScanHistory), `CsvHistoryRepository` (daily CSV backup) and `CompositeHistorySink` (writes to both at once).                                                  |
 | `Models/`    | Small data holders like `ScanRecord`.                                                                                                                                                                                                                                                                |
-| `database/`  | `01-ccube-schema.sql` (creates/drops `dbo.ScanHistory`; run only on a new/empty DB) and `02-inexpress-validate.sql` (local `InExpress2` simulation: the three real InExpress tables + the real `usp_ValidateCase`).                                                                                                                        |
+| `database/`  | `01-ccube-schema.sql` (creates/drops `dbo.ScanHistory`; run only on a new/empty DB) and `02-inexpress-validate.sql` (local `InExpress2` simulation: recreates PMFTC's four real InExpress tables from the CSV exports in `database/exports/`, ready for the shipped proc).                                                                                                                        |
 | `scripts/`   | `build.ps1`, `start.ps1`, `publish.ps1`, `watch-log.ps1`, `clear-history.ps1`.                                                                                                                                                                                                                       |
 | `docs/`      | `DESIGN.md` (living spec), `CODE-TOUR.md` (file-by-file guide), `CONFIGURATION.md`, `HOW-TO-BUILD-RUN-DEBUG.md`, `QUICK-START.txt` (client set-up guide, shipped as README-FIRST.txt in every publish), `inexpress/` (the official `usp_ValidateCase.sql` proc + the generic contract/reference SQL), and the Project Overview `.docx` hand-outs. |
 
@@ -146,27 +146,29 @@ case but sends nothing to the PLC. It still needs a working InExpress connection
 
 ## Integration items still open (confirm before plant deployment)
 
-- **InExpress stored proc is written** — `docs/inexpress/usp_ValidateCase.sql` (official, deploy this)
-  and `database/02-inexpress-validate.sql` (same body on a local stand-in of the real tables). Contract:
-  `usp_ValidateCase(@Barcode NVARCHAR(50))` returns ONE row
-  `Id INT, ProductDescription NVARCHAR, FaCode NVARCHAR, IsValid BIT`. Built on the real schema seen
-  on site: `PLS.PlsEvents` (`ParentOrFirstCode` = barcode, `EventTypeId = 1`) → `intobj.OrderHistory`
-  (`OrderNumber`, newest `OrderVersion`) → `mda.ManufacturedProducts`. `Id` = `PlsEvents.OrderNumber`,
-  `ProductDescription`/`FaCode` = `ManufacturedProducts.Description`/`.Code`, `IsValid` = 1 when that
-  joined record exists. The newest packing event is pinned first and then the newest order version and
-  its product are fetched — three index seeks (~9 logical reads, ~0.5 ms measured). A plain `INNER JOIN`
-  on `OrderNumber` is wrong (one row per order version, i.e. possibly the order's old product) and slow
-  (one order probe per event); do not "simplify" it back. It also means an unresolvable newest event is
-  a REJECT instead of silently falling back to an older event's product.
-  **Assumptions answered by PMI (2026-12-02)** — no code change was needed:
-  `EventTypeId = 1` is the packing event; `OrderNumber` is the join key; newest `OrderVersion`
-  wins; newest `EventId` wins when a barcode has several packing events;
-  `ManufacturedProducts.Code` is the FA code. `IsDisabled`/`State` do not reject a case —
-  accepted "for now", so revisit only if PMI asks for disabled products to reject.
-- **Indexes the proc needs on InExpress** (created locally by `database/02-inexpress-validate.sql`):
-  `PLS.PlsEvents (ParentOrFirstCode, EventTypeId, EventId DESC) INCLUDE (OrderNumber)` and
-  `intobj.OrderHistory (OrderNumber, OrderVersion DESC) INCLUDE (ManufacturedProductId)`, and the barcode
-  column must be `NVARCHAR` (a `VARCHAR` column cannot seek against `@Barcode NVARCHAR(50)`).
+- **InExpress stored proc is written** — `docs/inexpress/usp_ValidateCase.sql` (official, deploy this).
+  `database/02-inexpress-validate.sql` rebuilds the local `InExpress2` stand-in from PMFTC's own
+  table exports; it deliberately does NOT contain a copy of the proc (run the shipped file after it).
+  Contract: `usp_ValidateCase(@Barcode NVARCHAR(50))` returns ONE row
+  `Id INT, ProductDescription NVARCHAR, FaCode NVARCHAR, IsValid BIT`.
+  Built on the **real** PMFTC schema (their column-list exports + data samples, 2026-12-03):
+  `intobj.ConsolidatedHierarchies` (`AltCode1` = scanned barcode, `ItemObjectTypeId = 3` = a case) →
+  `intobj.Orders` (`Id` = `CH.OrderId`, giving `OrderNumber` + `ManufacturedProductId`) →
+  `mda.ManufacturedProducts` (`Code` = FA code, `Description`). `Id` = `Orders.OrderNumber`,
+  `ProductDescription`/`FaCode` = `ManufacturedProducts.Description`/`.Code`, and `IsValid` is the
+  status v1 computed in `CCube1.sql`: 1 only when the joined record exists **and**
+  `ConsolidationResultFlags & 1 = 1` **and** `BlackListReason = 0`. Newest `ValidationDate`/`Id`
+  wins if a barcode has several rows. Three index seeks (~6 logical reads, ~0.3 ms measured).
+- **The real schema corrected the earlier guess**: validation is NOT
+  `PLS.PlsEvents → intobj.OrderHistory` (that was an assumption that did not hold at PMFTC).
+  There is no event table in the path; the label itself lives in `ConsolidatedHierarchies`.
+  `CH.Id` is a 19-digit **BIGINT**, so the proc returns `Orders.OrderNumber` (INT) as `Id`
+  because the app's `ScanHistory.InExpressId` is INT.
+- **Lookups the proc needs on InExpress**: `intobj.ConsolidatedHierarchies (AltCode1, ItemObjectTypeId)
+  INCLUDE (OrderId, ValidationDate, ConsolidationResultFlags, BlackListReason)`; `Orders` and
+  `ManufacturedProducts` are already keyed on `Id`. The barcode column must be `NVARCHAR` (a
+  `VARCHAR` column cannot seek against `@Barcode NVARCHAR(50)`). The scanned barcode is
+  `AltCode1` — **not** `Code` (the 40-char full code) and not `FullCode`.
 - **Missing `IsValid` column** is now a REJECT: `InExpressValidator` reads the column by name and never
   falls back to another column.
 - **PLC data-block number + byte offsets** live in `Plc/Db100Layout.cs`; confirm against the real
@@ -182,10 +184,14 @@ case but sends nothing to the PLC. It still needs a working InExpress connection
   (2026-11-20), 33-34 are `34` (Case Packer #34) and 35-40 are `085922` (08:59:22), i.e. the
   layout is `... YYMMDD 10 MB <packer 2> HHMMSS`. Still worth a confirming word with PMI, but
   the mapping is no longer a suspicion.
-- **Local test databases**: `localhost\SQLEXPRESS`, `InExpress2` (`PLS.PlsEvents`,
-  `intobj.OrderHistory`, `mda.ManufacturedProducts` + the real `usp_ValidateCase`) and `CCube2`
-  (`dbo.ScanHistory`). Recreate/refresh them by running `database/02-inexpress-validate.sql` and
-  `database/01-ccube-schema.sql`.
+- **Local test databases**: `localhost\SQLEXPRESS`, `InExpress2` (`intobj.ConsolidatedHierarchies`,
+  `intobj.Orders`, `intobj.OrdersHistory`, `mda.ManufacturedProducts` + `usp_ValidateCase`) and `CCube2`
+  (`dbo.ScanHistory`). Refresh InExpress2 with `database/02-inexpress-validate.sql`, then run
+  `docs/inexpress/usp_ValidateCase.sql`; refresh CCube2 with `database/01-ccube-schema.sql`. The four
+  CSV exports PMFTC provided are kept in `database/exports/`; copy them to `C:\ProgramData\CCube\import\`
+  before running 02 (the SQL service account must be able to read that folder). The exports contain
+  only valid cases, so 02 adds three clearly-marked local demo rows (blacklisted / not consolidated /
+  missing order) for the REJECT demo.
 - **CSV history backup** is written to `AppSettings.HistoryCsvFolder` (default `C:\CCube\History`),
   one file per day under a `yyyy-MM` subfolder. It runs alongside the DB save, not instead of it.
 

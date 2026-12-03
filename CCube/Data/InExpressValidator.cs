@@ -15,9 +15,9 @@
 //     ProductDescription nvarchar  for display + history                   [optional]
 //     FaCode             nvarchar  for display + history                   [optional]
 //
-// The official implementation of that procedure (written against the real
-// InExpress tables: PLS.PlsEvents -> intobj.OrderHistory -> mda.ManufacturedProducts)
-// is docs/inexpress/usp_ValidateCase.sql.
+// The official implementation of that procedure (written against PMFTC's real
+// InExpress tables: intobj.ConsolidatedHierarchies -> intobj.Orders ->
+// mda.ManufacturedProducts) is docs/inexpress/usp_ValidateCase.sql.
 //
 // The column named "IsValid" is REQUIRED. If a procedure returns no IsValid
 // column we REJECT: reading "some other column" instead could turn a case id

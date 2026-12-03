@@ -7,11 +7,11 @@
      with a runnable example and the results C-Cube expects.
 
    >>> THE OFFICIAL PROCEDURE IS IN usp_ValidateCase.sql <<<
-     That file is written against the real InExpress schema
-     (PLS.PlsEvents -> intobj.OrderHistory -> mda.ManufacturedProducts) and is
-     what gets deployed at the plant. THIS file is the generic contract, plus a
-     self-contained example that runs on ANY database (no real tables needed) and
-     a template for a completely different implementation.
+     That file is written against PMFTC's real InExpress schema
+     (intobj.ConsolidatedHierarchies -> intobj.Orders -> mda.ManufacturedProducts)
+     and is what gets deployed at the plant. THIS file is the generic contract,
+     plus a self-contained example that runs on ANY database (no real tables
+     needed) and a template for a completely different implementation.
 
    SAFE TO RUN
      This script only creates/drops a procedure called

@@ -69,15 +69,19 @@ REQUIREMENTS
     CCube.exe in the publish folder; the source is docs\inexpress\).
     Run it on the InExpress database, then let the C-Cube SQL login run it:
               GRANT EXECUTE ON [dbo].[usp_ValidateCase] TO [<CCube login>];
-    It reads the real InExpress tables PLS.PlsEvents -> intobj.OrderHistory ->
-    mda.ManufacturedProducts and returns the order number as Id, the product
-    description and its FA code, and IsValid = 1 when a matching record exists.
-    It is a lookup of three index seeks; for that, InExpress needs these two
-    indexes (the exact CREATE INDEX statements are at the end of
+    It reads the real InExpress tables intobj.ConsolidatedHierarchies (the
+    scanned barcode is column AltCode1) -> intobj.Orders ->
+    mda.ManufacturedProducts, and returns the order number as Id, the product
+    description and its FA code.  IsValid = 1 only when the matching record
+    exists, its consolidation is complete and it is not blacklisted - the same
+    status the old C-Cube app used.
+    It is a lookup of three index seeks; for that, InExpress needs this one
+    index (the exact CREATE INDEX statement is at the end of
     usp_ValidateCase.sql), and the barcode column must be NVARCHAR, not VARCHAR:
-              PLS.PlsEvents        (ParentOrFirstCode, EventTypeId, EventId DESC)
-              intobj.OrderHistory  (OrderNumber, OrderVersion DESC)
-    Without them it still answers correctly, only slower.
+              intobj.ConsolidatedHierarchies (AltCode1, ItemObjectTypeId)
+                  INCLUDE (OrderId, ValidationDate,
+                           ConsolidationResultFlags, BlackListReason)
+    Without it the procedure still answers correctly, only slower.
 
   PLC DATA BLOCK  (default DB100)
     In TIA Portal: "Optimized block access" must be OFF on this data block,

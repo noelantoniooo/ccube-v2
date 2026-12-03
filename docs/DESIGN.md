@@ -59,36 +59,34 @@ byte addressing works) and **PUT/GET** communication enabled. S7.NET plus speaks
   `IsValid BIT` (1 = PASS, 0 = REJECT), plus `Id`, `ProductDescription`, `FaCode` for
   display and history. Parameterized, hard timeout ~2 s; timeout or error → system REJECT.
 - **The rule lives in the procedure, and the procedure is written**:
-  `docs/inexpress/usp_ValidateCase.sql`. It is built on the real InExpress schema
-  (seen on site) and resolves a case like this:
+  `docs/inexpress/usp_ValidateCase.sql`. It is built on the **real** InExpress schema
+  (PMFTC's own table exports, 2026-12-03) and resolves a case like this:
 
   ```
-  PLS.PlsEvents          (ParentOrFirstCode = barcode, EventTypeId = 1)
-     -> OrderNumber  ->  intobj.OrderHistory   (OrderNumber, newest OrderVersion)
-     -> ManufacturedProductId -> mda.ManufacturedProducts
+  intobj.ConsolidatedHierarchies   (AltCode1 = scanned barcode, ItemObjectTypeId = 3)
+     -> OrderId -> intobj.Orders          (OrderNumber, ManufacturedProductId)
+     -> ManufacturedProductId -> mda.ManufacturedProducts (Code, Description)
   ```
 
   | Returned column | Comes from |
   |---|---|
-  | `Id` | `PlsEvents.OrderNumber` (INT — a case id like `101433487`) |
+  | `Id` | `Orders.OrderNumber` (INT — an order number like `101433491`) |
   | `ProductDescription` | `ManufacturedProducts.Description` (e.g. `MARLBORO RED 3.5 KS BOX 20`) |
-  | `FaCode` | `ManufacturedProducts.Code` (e.g. `FAD81645.07` — the product's FA article code, as in v1) |
-  | `IsValid` | 1 when that joined record exists, 0 when it does not |
+  | `FaCode` | `ManufacturedProducts.Code` (e.g. `FA081645.07` — the product's FA article code, as in v1) |
+  | `IsValid` | 1 only when the joined record exists **and** `ConsolidationResultFlags & 1 = 1` **and** `BlackListReason = 0` |
 
 - **"IsValid = 1" is the only pass.** Not found, no row, `NULL`, a missing `IsValid`
   column, an error or a timeout are all REJECT (fail-safe).
-- **Cost per case:** three index seeks — about 9 logical reads, 0.5 ms measured end-to-end
-  through the app. The barcode's **newest event is pinned first** (its own `TOP (1)`), *then*
-  the order version and the product are fetched. That keeps the price at one lookup even when a
-  label was read at several stations, and it is a fail-safe choice: if the newest event points at
-  an order that no longer exists the case is **rejected**, instead of quietly being answered from
-  an older event (which a plain `INNER JOIN` on `OrderNumber` does — and it also returns one row
-  per order version, i.e. possibly the order's *old* product).
-- Assumptions **answered by PMI (2026-12-02)** — the procedure already matched:
-  `EventTypeId = 1` is the packing event; `OrderNumber` is the join key;
-  `ManufacturedProducts.Code` is the FA code; newest `OrderVersion` is the right order row;
-  the newest `EventId` is the case being scanned. Disabled products (`IsDisabled`) and order
-  `State` do **not** reject a case — accepted "for now"; revisit only if PMI asks otherwise.
+- **Cost per case:** three index seeks — about 6 logical reads, ~0.3 ms measured locally. The
+  barcode (`AltCode1`) is the seek; the case's own row carries `ConsolidationResultFlags` /
+  `BlackListReason`, so the status needs no extra lookups. If a barcode has several CH rows the
+  newest (`ValidationDate`, then `Id`) wins, so a re-labelled case is answered from its latest
+  record. If any link in the chain is missing (no case row, no order, no product) the result is
+  REJECT — never an empty result.
+  `AltCode1` is the barcode column; `Code` (the 40-char full code) and `FullCode` are not used
+  for lookup, and `CH.Id` is a 19-digit BIGINT, which is why the proc returns `OrderNumber`.
+- **Disabled products (`IsDisabled`) and order `State` do not reject a case** — accepted
+  "for now"; revisit only if PMI asks otherwise.
 - v1 computed validity in the app (counting aggregation rows, hardcoded "50 bundles"). In v2
   all that logic moves **into the SP** — the app just asks and obeys.
 
@@ -138,21 +136,19 @@ Full schema in `database/01-ccube-schema.sql` (idempotent — safe to re-run).
 There is no Demo mode in this build: `MainForm` always creates the real `S7PlcLink`. Without a
 PLC, use **Manual Scan** on the run screen: it validates and saves a typed/scanned barcode through
 the *same* validate → display → history path and writes nothing to the PLC. It still needs a
-working InExpress connection (and the local `InExpress2` simulation in
-`database/02-inexpress-validate.sql` is enough for that).
+working InExpress connection (run `database/02-inexpress-validate.sql` to build the local
+`InExpress2` simulation, then `docs/inexpress/usp_ValidateCase.sql` to install the proc).
 
 ## 9. Open items
 
-- [x] InExpress procedure assumptions confirmed with PMI (2026-12-02): `EventTypeId = 1`,
-      the `OrderNumber` join, newest `OrderVersion`, newest `EventId`, and
-      `ManufacturedProducts.Code` as the FA code. `IsDisabled`/`State` left out "for now".
-      No procedure change was needed (the assumptions are recorded in this file
-      and in `CLAUDE.md`).
-- [ ] Ask the InExpress DBA for the two indexes the procedure seeks on —
-      `PLS.PlsEvents (ParentOrFirstCode, EventTypeId, EventId DESC) INCLUDE (OrderNumber)` and
-      `intobj.OrderHistory (OrderNumber, OrderVersion DESC) INCLUDE (ManufacturedProductId)` — and
-      for the barcode column to be `NVARCHAR`, not `VARCHAR` (a type mismatch turns every seek into
-      a full scan).
+- [x] InExpress procedure rebuilt against PMFTC's **real** schema + exported data (2026-12-03):
+      `intobj.ConsolidatedHierarchies` (`AltCode1` = barcode) → `intobj.Orders` → `mda.ManufacturedProducts`,
+      with v1's `CASE` status as `IsValid`. Verified against all 20 real case barcodes in the export
+      plus the unknown / blacklisted / not-consolidated / missing-order rejects, through the app.
+- [ ] Ask the InExpress DBA for the one index the procedure seeks on —
+      `intobj.ConsolidatedHierarchies (AltCode1, ItemObjectTypeId) INCLUDE (OrderId, ValidationDate,
+      ConsolidationResultFlags, BlackListReason)` — and for `AltCode1` to be `NVARCHAR`, not `VARCHAR`
+      (a type mismatch turns every seek into a full scan).
 - [ ] Real PLC DB number + byte offsets + scanner-status bit (PMI / TIA Portal).
 - [ ] Confirm CCube DB instance + connection string (email says it's provisioned).
 - [ ] Barcode format/length rules (v1 used a fixed 40-char layout; confirm for v2 plausibility check).
@@ -168,5 +164,6 @@ working InExpress connection (and the local `InExpress2` simulation in
 - [x] Phase 7 — Real S7 link (`S7PlcLink` via S7.NET plus — the only PLC link in this build)
 - [x] Phase 8 — Polish + docs (config guide, shareable design page)
 - [x] Phase 9 — Official InExpress stored procedure against the real schema (`docs/inexpress/usp_ValidateCase.sql`)
+- [x] Phase 10 — Local InExpress stand-in rebuilt from PMFTC's real tables + CSV exports (`database/02-inexpress-validate.sql`)
 
 **Status: feature-complete for live operation. Pending real-hardware validation at the plant.**

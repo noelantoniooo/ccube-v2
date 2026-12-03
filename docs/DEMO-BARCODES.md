@@ -3,11 +3,12 @@
 Use these in **Manual Scan** (the bar at the top of the Case Logs area on the run
 screen). Paste a barcode into the field and press Enter / click **Check**.
 Every row below was run through the real app path against the local `InExpress2`
-database, so the screen will show exactly what is listed.
+database - which is rebuilt from **PMFTC's own table exports** - so the screen
+will show exactly what is listed.
 
 ## How to demo
 
-1. Run `CCube.exe` (from `publish\` or `dist\CCube-v2-20261201.zip`).
+1. Run `CCube.exe` (from `publish\` or `dist\CCube-v2-20261203.zip`).
 2. The run screen opens maximized. Click **Manual Scan** at the top of the Case
    Logs area; the entry bar drops down.
 3. Paste a barcode from the table into the field and press **Enter** (or click
@@ -18,34 +19,47 @@ database, so the screen will show exactly what is listed.
    press Enter with an empty field.
 6. To demo a short/garbled barcode, paste `ABC` (3 characters).
 
-## The list
+## Good cases (from PMFTC's export)
 
-| # | Barcode (paste exactly, 40 chars) | Verdict | Product on screen | FA code | CP # | Production date/time | What it shows |
-|---|---|---|---|---|---|---|---|
-| 1 | `010541070651885620891126112010MB34085922` | GOOD | MARLBORO RED 3.5 KS BOX 20 | FAD81645.07 | 34 | 2026-11-20 08:59:22 | The real case photographed on site |
-| 2 | `0110461200000001000001250921000011143005` | GOOD | MARLBORO RED 3.5 KS BOX 20 | FAD81645.07 | 11 | 2025-09-21 14:30:05 | Normal pass |
-| 3 | `0110461200000002000002250921000012143009` | GOOD | MARLBORO GOLD 3.5 KS BOX 20 | FAD81645.08 | 12 | 2025-09-21 14:30:09 | Normal pass |
-| 4 | `0110461200000003000003250920000013223000` | GOOD | MARLBORO ICE BLAST 3.5 KS BOX 20 | FAD81645.09 | 13 | 2025-09-20 22:30:00 | Order with 2 versions: newest wins |
-| 5 | `0110461200000004000004250921000014230015` | GOOD | FORTUNE RED 3.5 KS BOX 20 | FAD81645.10 | 14 | 2025-09-21 23:00:15 | Normal pass |
-| 6 | `0110461200000005000005250921000015233018` | GOOD | PHILIP MORRIS BLUE 3.5 KS BOX 20 | FAD81645.11 | 15 | 2025-09-21 23:30:18 | Normal pass |
-| 7 | `0110461200000006000006250921000016233022` | REJECT | - | - | 16 | 2025-09-21 23:30:22 | Label exists but not as a packing event |
-| 8 | `0110461200000007000007250921000017233025` | REJECT | - | - | 17 | 2025-09-21 23:30:25 | Packing event exists but its order does not |
-| 9 | `0110461200000008000008250921000018233028` | REJECT | - | - | 18 | 2025-09-21 23:30:28 | Newest event orphaned: no fallback to an older event |
-| 10 | `0110461200000009000009250921000019233031` | REJECT | - | - | 19 | 2025-09-21 23:30:31 | Barcode InExpress has never seen |
-| 11 | `ABC` | REJECT | - | - | - | - | Too short / garbled: rejected before any DB call |
-| - | (tick the **No Read** box, empty field) | REJECT | - | - | - | - | Scanner no-read |
+These are real cases from `database\exports\CHResult.csv`, so the product, FA code and
+order number are the plant's own data.
+
+| # | Barcode (paste exactly, 40 chars) | Product on screen | FA code | CP # | Production date/time | What it shows |
+|---|---|---|---|---|---|---|
+| 1 | `010541070651885620891126111910MB45105249` | MARLBORO RED 3.5 KS BOX 20 | FA081645.07 | 45 | 2026-11-19 10:52:49 | Normal pass (order 101433491) |
+| 2 | `010541070651885620891126111910MB34100348` | MARLBORO RED 3.5 KS BOX 20 | FA081645.07 | 34 | 2026-11-19 10:03:48 | Same product, different packer and order (101433487) |
+| 3 | `010480650461077820691126111910MB31122922` | MARLBORO ICE BLAST MEGA MNT KS BOX 20 | FA072360.18 | 31 | 2026-11-19 12:29:22 | Normal pass (101433486) |
+| 4 | `011480017702420420581126111910MB23135722` | FORTUNE INTLMNT MNT 100 BOX 20 | FA064196.35 | 23 | 2026-11-19 13:57:22 | Normal pass (101433484) |
+| 5 | `0104806504613182200411261119102G32082515` | L&M RED 7.1 KS BOX 20 SLI | FA079171.04 | 32 | 2026-11-19 08:25:15 | Normal pass (101433500) |
+| 6 | `010480650461374820111126111910MB41135605` | MARLBORO CRAFTED ICE MNT KS BOX 20 | FA083032.07 | 41 | 2026-11-19 13:56:05 | Normal pass (101433494) |
+
+## Reject cases
+
+The PMFTC export only contains valid cases, so `database/02-inexpress-validate.sql`
+adds these three clearly-marked local demo rows (rows 7-9). They are copies of case 1
+with a different time in the barcode and a deliberately broken status.
+
+| # | Barcode (paste exactly, 40 chars) | Verdict | Product on screen | CP # | Production date/time | What it shows |
+|---|---|---|---|---|---|---|
+| 7 | `010541070651885620891126111910MB45105301` | REJECT | MARLBORO RED 3.5 KS BOX 20 (shown) | 45 | 2026-11-19 10:53:01 | Case exists but is **blacklisted** (`BlackListReason > 0`) |
+| 8 | `010541070651885620891126111910MB45105302` | REJECT | MARLBORO RED 3.5 KS BOX 20 (shown) | 45 | 2026-11-19 10:53:02 | **Consolidation not complete** (`ConsolidationResultFlags` bit 1 cleared) |
+| 9 | `010541070651885620891126111910MB45105303` | REJECT | - | 45 | 2026-11-19 10:53:03 | Case points at an **order that does not exist** (blank details, fail-safe) |
+| 10 | `0000000000000000000000000000000000000000` | REJECT | - | - | - | Barcode InExpress has never seen |
+| 11 | `ABC` | REJECT | - | - | - | Too short / garbled: rejected before any DB call |
+| - | (tick the **No Read** box, empty field) | REJECT | - | - | - | Scanner no-read |
 
 ### Talking points per reject
 
-- **Row 4 (ICE BLAST)** - the order has two versions in `OrderHistory`; the app shows the
-  *newest* product (ICE BLAST), never the old one. This is the reason the procedure uses
-  `CROSS APPLY ... TOP (1) ORDER BY OrderVersion DESC` instead of one plain `INNER JOIN`.
-- **Row 7** - InExpress knows the label, but only as a non-packing event, so it is not a
-  valid case.
-- **Row 8** - the packing event is there but points at an order that does not exist.
-- **Row 9** - the newest of two events points at a missing order, but an older event would
-  have validated. The procedure is deliberately written to **reject** rather than answer from
-  the older event. This is the fail-safe rule in action.
+- **Row 7** - the label is real and the product is known, but it is blacklisted, so the
+  verdict is REJECT. This is the same `CASE` status the old VB app computed
+  (`ISNULL(ConsolidationResultFlags,0) & 1 = 0 OR ISNULL(BlackListReason,0) > 0`), now
+  inside the procedure.
+- **Row 8** - the case exists but its consolidation never completed, so it is not a
+  finished, valid case yet.
+- **Row 9** - the label points at an order that is not in `intobj.Orders`. The procedure
+  returns one explicit "not valid" row (no product, no id) instead of an empty result -
+  the fail-safe rule.
+- **Row 10** - an unknown barcode follows the same path and is rejected, never passed.
 - **Row 11 / No Read** - rejected locally in the app, no InExpress call made.
 
 ## Masking ("Reject cases from machines")
@@ -56,7 +70,7 @@ change is that the signal sent to the PLC is forced to **GOOD**, so the case is 
 kept instead of ejected. Manual Scan never touches the PLC, so the Case Logs keep showing
 the real result either way.
 
-Machine numbers in this demo set: **11 to 19** (all of them are in `Masking.AllMachines`,
+Machine numbers in this demo set: **11 to 46** (all of them are in `Masking.AllMachines`,
 which is configured in `settings.json`).
 
 ### How to demonstrate it
@@ -66,19 +80,20 @@ never touches the PLC. With no PLC on the demo laptop, do it like this:
 
 1. Click **Configuration**, sign in as `Admin` or `Supervisor`.
 2. Open **Reject cases from machines**, tick the master checkbox to enable it.
-3. Untick machine **17** (and/or **16**). Click **Save**, answer **Yes** to restart.
-4. Show the grid: machine 17 is now greyed out / unticked while the others stay ticked.
-5. Run case **8** (packer 17, a reject) through **Manual Scan**: the Case Logs row
+3. Untick machine **45** (the packer of the reject cases above). Click **Save**, answer
+   **Yes** to restart.
+4. Show the grid: machine 45 is now greyed out / unticked while the others stay ticked.
+5. Run case **7** (packer 45, a reject) through **Manual Scan**: the Case Logs row
    still shows **Reject** - that is by design, masking never changes what is recorded -
    but the **Event Logs** now print
-   `Manual check: machine 17 is exempt from rejection (would be kept on a real line); real result NotValid`.
+   `Manual check: machine 45 is exempt from rejection (would be kept on a real line); real result NotValid`.
 6. Explain that on a real line that case would be **kept** instead of ejected, and that
    the PLC signal is logged as `machine exempt from rejection -> PLC told GOOD
    (actual result NotValid)` in the **Event Logs** panel and in the daily log file
    (`%LocalAppData%\CCube\logs\ccube-YYYYMMDD.log`).
 7. Turn the master checkbox off and restart to put the station back to normal.
 
-If you do have a PLC on the demo bench, run case 8 as a **real** case instead of a
+If you do have a PLC on the demo bench, run case 7 as a **real** case instead of a
 Manual Scan and the Event Logs line above will appear on screen.
 
 ## Housekeeping
@@ -91,7 +106,8 @@ Manual Scan and the Event Logs line above will appear on screen.
 
 ## Where the data comes from
 
-All of the above comes from the local `InExpress2` database, seeded by
-`database/02-inexpress-validate.sql` (the same procedure body as
-`docs/inexpress/usp_ValidateCase.sql`). If you re-run that script before the demo, the
-expected results above stay the same.
+All of the above comes from the local `InExpress2` database, built by
+`database/02-inexpress-validate.sql` from PMFTC's CSV exports (kept in
+`database/exports/`) plus three local demo rows. The procedure itself is
+`docs/inexpress/usp_ValidateCase.sql` and is deployed unchanged at the plant. If you
+re-run both scripts before the demo, the expected results above stay the same.
