@@ -33,11 +33,10 @@ BEGIN
 END
 GO
 
--- One-time setup: the lookup index this procedure needs.
 IF NOT EXISTS (SELECT 1 FROM sys.indexes
                WHERE name = 'IX_CH_AltCode1'
                  AND object_id = OBJECT_ID('intobj.ConsolidatedHierarchies'))
-    CREATE INDEX IX_CH_AltCode1
-        ON [intobj].[ConsolidatedHierarchies] ([AltCode1], [ItemObjectTypeId])
-        INCLUDE ([OrderId], [ValidationDate], [ConsolidationResultFlags], [BlackListReason], [Id]);
+    EXEC (N'CREATE INDEX IX_CH_AltCode1
+                ON [intobj].[ConsolidatedHierarchies] ([AltCode1], [ItemObjectTypeId])
+                INCLUDE ([OrderId], [ValidationDate], [ConsolidationResultFlags], [BlackListReason], [Id]);');
 GO
