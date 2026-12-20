@@ -4,7 +4,7 @@
 //
 // Rows (top to bottom), held by a TableLayoutPanel so it resizes cleanly:
 //   Row 0  Header       - green bar: brand, Manual Scan + Configuration buttons
-//   Row 1  Health strip - a slim PLC / InExpress / Scanner status line
+//   Row 1  Health strip - a slim PLC / InExpress / Scanner / CCube DB status line
 //   Row 2  Verdict      - the big PASS / REJECT / READY panel
 //   Row 3  Main         - CASE LOGS table (left) + counters & reject reasons (right)
 //   Row 4  Event Logs   - a live log of what the app is doing

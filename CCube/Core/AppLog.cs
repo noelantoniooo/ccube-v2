@@ -8,6 +8,10 @@
 //     %LocalAppData%\CCube\logs\ccube-YYYYMMDD.log   (a new file each day)
 // Watch it live with:  .\scripts\watch-log.ps1
 //
+// Log retention: once a day the logger deletes ccube-*.log files older than
+// SIX MONTHS, so the logs folder never grows forever. (History CSV backups in
+// C:\CCube\History are NOT touched - this only clears the app's own log files.)
+//
 // How to use it anywhere in the app:
 //     AppLog.Info("PLC connected");
 //     AppLog.Warn("InExpress slow to answer");
@@ -22,6 +26,7 @@ namespace CCube.Core;
 public static class AppLog
 {
     private static readonly object _gate = new(); // one writer at a time (thread-safe)
+    private static DateTime _lastCleanupDay = DateTime.MinValue;
 
     /// <summary>
     /// Raised for every log entry, so the run screen can show a live Event Log.
@@ -69,7 +74,14 @@ public static class AppLog
 
             lock (_gate)
             {
+                int removed = CleanupOldLogsIfDue(now);
                 File.AppendAllText(file, line + Environment.NewLine);
+                if (removed > 0)
+                {
+                    File.AppendAllText(file,
+                        $"{now:yyyy-MM-dd HH:mm:ss.fff} [INFO ] Removed {removed} log file(s) older than 6 months."
+                        + Environment.NewLine);
+                }
             }
 
             // Also show it in the debugger's Output window when running in an IDE.
@@ -79,5 +91,47 @@ public static class AppLog
         {
             // Deliberately ignored: a broken logger must never crash the station.
         }
+    }
+
+    // Deletes daily log files older than six months, at most once per calendar
+    // day. Called while _gate is held. Any file/IO error is swallowed so log
+    // cleanup can never stop the app from logging (or running).
+    private static int CleanupOldLogsIfDue(DateTime now)
+    {
+        if (_lastCleanupDay == now.Date)
+        {
+            return 0;
+        }
+        _lastCleanupDay = now.Date;
+
+        int removed = 0;
+        try
+        {
+            if (!Directory.Exists(LogDirectory))
+            {
+                return 0;
+            }
+            DateTime cutoff = now.AddMonths(-6);
+            foreach (string oldLog in Directory.EnumerateFiles(LogDirectory, "ccube-*.log"))
+            {
+                try
+                {
+                    if (File.GetLastWriteTime(oldLog) < cutoff)
+                    {
+                        File.Delete(oldLog);
+                        removed++;
+                    }
+                }
+                catch
+                {
+                    // Ignore one locked/unreadable old file; try again tomorrow.
+                }
+            }
+        }
+        catch
+        {
+            // Ignore a directory listing problem; logging still works.
+        }
+        return removed;
     }
 }

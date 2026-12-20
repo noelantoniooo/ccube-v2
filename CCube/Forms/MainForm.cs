@@ -29,7 +29,7 @@ public partial class MainForm : Form
     private readonly ToolTip _toolTip = new();
 
     // Health strip labels.
-    private Label _ledPlc = null!, _ledInx = null!, _ledScanner = null!;
+    private Label _ledPlc = null!, _ledInx = null!, _ledScanner = null!, _ledCCube = null!;
     // Product Information panel - the value labels for the last/current scan.
     private Label _piCasePacker = null!, _piProduct = null!, _piFa = null!, _piProduction = null!;
 
@@ -170,7 +170,9 @@ public partial class MainForm : Form
 
             _plcLink = new S7PlcLink(_settings.Plc);
 
-            _engine = new ScanEngine(_plcLink, validator, history, _health, _settings.StationId, _settings.Masking);
+            Func<bool>? ccubePing = sqlHistory is null ? null : sqlHistory.Ping;
+            _engine = new ScanEngine(_plcLink, validator, history, _health, _settings.StationId,
+                _settings.Masking, ccubePing);
             _engine.ScanCompleted += OnScanCompleted;
             _health.Changed += OnHealthChanged;
             _engine.Start();
@@ -239,11 +241,13 @@ public partial class MainForm : Form
             WrapContents = false,
             BackColor = Theme.Surface,
         };
-        _ledPlc = MakeLed("PLC");
         _ledInx = MakeLed("INEXPRESS");
+        _ledCCube = MakeLed("CCUBE DB");
+        _ledPlc = MakeLed("PLC");
         _ledScanner = MakeLed("SCANNER");
-        flow.Controls.Add(_ledPlc);
         flow.Controls.Add(_ledInx);
+        flow.Controls.Add(_ledCCube);
+        flow.Controls.Add(_ledPlc);
         flow.Controls.Add(_ledScanner);
         pnlHealth.Controls.Add(flow);
     }
@@ -254,9 +258,9 @@ public partial class MainForm : Form
         Font = Theme.BoldFont,
         ForeColor = Theme.LedGrey,
         AutoSize = false,
-        Size = new Size(220, 32),
+        Size = new Size(210, 32),
         TextAlign = ContentAlignment.MiddleLeft,
-        Margin = new Padding(0, 0, 24, 0),
+        Margin = new Padding(0, 0, 14, 0),
     };
 
     private static void SetLed(Label led, string name, Health health, string detail = "")
@@ -415,7 +419,10 @@ public partial class MainForm : Form
     }
 
     // How many rows to keep on screen (live and reloaded from history).
-    private const int MaxCaseLogRows = 200;
+    // 100 is plenty for an operator to review recent cases while keeping the
+    // grid responsive and the screen readable.
+    private const int MaxCaseLogRows = 100;
+    private const int MaxEventLogRows = 100;
 
     // Fill the Product Information card from one scan record.
     private void UpdateProductInfo(ScanRecord record)
@@ -470,6 +477,7 @@ public partial class MainForm : Form
             SetLed(_ledPlc, "PLC", h.Plc, h.PlcDetail);
             SetLed(_ledInx, "INEXPRESS", h.InExpress);
             SetLed(_ledScanner, "SCANNER", h.Scanner);
+            SetLed(_ledCCube, "CCUBE DB", h.CCubeDb, h.CCubeDbDetail);
         });
     }
 
@@ -487,7 +495,7 @@ public partial class MainForm : Form
                 _ => Theme.Muted,
             };
             lvEvents.Items.Insert(0, item);
-            while (lvEvents.Items.Count > 200)
+            while (lvEvents.Items.Count > MaxEventLogRows)
             {
                 lvEvents.Items.RemoveAt(lvEvents.Items.Count - 1);
             }

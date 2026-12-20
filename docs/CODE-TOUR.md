@@ -513,10 +513,10 @@ order of usefulness to a newcomer:
 
 - **`Validation.cs`** — `BarcodeRules.IsPlausible` (is this even a real barcode
   before we bother the DB?) and barcode field helpers. Cheap sanity checks.
-- **`HealthMonitor.cs`** — holds the three health states (PLC / InExpress /
-  Scanner) and raises `Changed` so the LEDs on screen repaint. Green only when
-  *confirmed* good; red otherwise.
-- **`AppLog.cs`** — the logger. Writes a daily file under
+- **`HealthMonitor.cs`** - holds the four health states (InExpress / CCube DB /
+  PLC / Scanner) and raises `Changed` so the LEDs on screen repaint. Green
+  only when *confirmed* good; red otherwise.
+- **`AppLog.cs`** - the logger. Writes a daily file under
   `%LocalAppData%\CCube\logs\ccube-YYYYMMDD.log` **and** raises an `Entry` event
   that `MainForm` shows in the Event Logs panel. **This is your #1 debugging
   tool** — `scripts/watch-log.ps1` tails it live.

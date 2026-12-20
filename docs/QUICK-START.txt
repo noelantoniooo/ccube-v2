@@ -176,6 +176,8 @@ REQUIREMENTS
 -------------------------------------------------------------------------------
   * Health strip (under the header): GREEN = confirmed OK, RED = not
     connected / not responding. Every case is rejected while InExpress is red.
+    The fourth light (CCUBE DB) shows the history database connection; NOT SET
+    means no CCube history database is configured (CSV backup still runs).
   * The Event Logs panel shows what the app is doing. The full log file is in
     %LocalAppData%\CCube\logs\ccube-YYYYMMDD.log  - please send it to us with
-    any issue.
+    any issue. Log files older than 6 months are removed automatically.

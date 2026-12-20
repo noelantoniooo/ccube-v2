@@ -32,6 +32,24 @@ VALUES
         _connectionString = connectionString;
     }
 
+    // Health probe: can we reach the CCube database right now? Never throws -
+    // returns false if unreachable (the run screen shows this as a red light).
+    public bool Ping()
+    {
+        try
+        {
+            using var connection = new SqlConnection(_connectionString);
+            connection.Open();
+            using var command = new SqlCommand("SELECT 1", connection) { CommandTimeout = 5 };
+            command.ExecuteScalar();
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public void Save(ScanRecord record)
     {
         try

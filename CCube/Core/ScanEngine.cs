@@ -28,10 +28,11 @@ public sealed class ScanEngine : IDisposable
     private readonly HealthMonitor _health;
     private readonly string _stationId;
     private readonly MaskingSettings _masking;
+    private readonly Func<bool>? _ccubePing;       // null when no CCube database is configured
 
     private readonly int _pollMs = 200;
     private readonly int _plcWatchdogMs = 2000;   // PLC is "dead" if its heartbeat freezes this long
-    private readonly int _inExpressPingMs = 5000;  // how often to health-check InExpress when idle
+    private readonly int _pingMs = 5000;          // how often to health-check the databases when idle
     private readonly int _reconnectMs = 3000;      // minimum gap between PLC connect attempts
 
     private Thread? _thread;
@@ -42,15 +43,18 @@ public sealed class ScanEngine : IDisposable
     private short _lastHeartbeat;
     private long _lastHeartbeatMovedAt;
     private long _lastPingAt;
+    private long _lastCCubePingAt = -100_000;
     private long _lastConnectAt;
     private volatile bool _connecting;
+    private volatile bool _ccubeProbing;
     private bool _validatorHealthy = true;
 
     /// <summary>Raised when a case has been answered.</summary>
     public event Action<ScanRecord>? ScanCompleted;
 
     public ScanEngine(IPlcLink plc, IValidator validator, IHistorySink history,
-        HealthMonitor health, string stationId, MaskingSettings? masking = null)
+        HealthMonitor health, string stationId, MaskingSettings? masking = null,
+        Func<bool>? ccubePing = null)
     {
         _plc = plc;
         _validator = validator;
@@ -58,6 +62,7 @@ public sealed class ScanEngine : IDisposable
         _health = health;
         _stationId = stationId;
         _masking = masking ?? new MaskingSettings();
+        _ccubePing = ccubePing;
     }
 
     public void Start()
@@ -111,12 +116,42 @@ public sealed class ScanEngine : IDisposable
     {
         long now = Environment.TickCount64;
 
-        // Keep the InExpress light current.
-        if (now - _lastPingAt > _inExpressPingMs)
+        // Keep the InExpress and CCube database lights current. The CCube probe
+        // runs on a worker thread so a slow/unreachable history server can never
+        // delay the scan loop (or the PLC verdict).
+        if (now - _lastPingAt > _pingMs)
         {
             _lastPingAt = now;
             _validatorHealthy = _validator.Ping();
             _health.SetInExpress(_validatorHealthy ? Health.Up : Health.Down);
+        }
+
+        if (_ccubePing is null)
+        {
+            _health.SetCCubeDb(Health.Down, "NOT SET");
+        }
+        else if (!_ccubeProbing && now - _lastCCubePingAt > _pingMs)
+        {
+            _lastCCubePingAt = now;
+            _ccubeProbing = true;
+            Task.Run(() =>
+            {
+                try
+                {
+                    bool ok = _ccubePing();
+                    Health next = ok ? Health.Up : Health.Down;
+                    bool changed = _health.CCubeDb != next;
+                    _health.SetCCubeDb(next);
+                    if (changed && !ok)
+                    {
+                        AppLog.Warn("CCube database health check failed.");
+                    }
+                }
+                finally
+                {
+                    _ccubeProbing = false;
+                }
+            });
         }
 
         if (!_plc.IsConnected)

@@ -44,8 +44,9 @@ This is a C# rebuild of the original VB.NET app (`C:\Users\Asus\Projects\CCubev1
   header). It opens maximized and **cannot be closed from the UI** (no minimize/maximize/
   close buttons, Alt+F4 blocked — only Task Manager can end it). It auto-scans (no start/
   stop button) and shows a **Product Information** card (labels for the last/current scan),
-  a full-width **Case Logs** table, **Event Logs**, and a PLC/InExpress/Scanner **health
-  strip** (green only when confirmed good, red otherwise). The **Manual Scan** bar toggles
+  a full-width **Case Logs** table (max 100 rows on screen), **Event Logs** (max 100 rows), and an
+  InExpress/CCube DB/PLC/Scanner **health strip** (green only when confirmed good, red otherwise;
+  CCube DB shows NOT SET when no history DB is configured). The **Manual Scan** bar toggles
   in at the _top_ of the Case Logs area (not the window bottom, where a maximized window's
   taskbar hides it). The PMFTC Solutions logo (`CCube/Assets/pmftc-logo.png`) sits top-left.
   Case Logs has 9 columns: Id (from InExpress), Station, Barcode, Case Packer # (parsed
@@ -105,7 +106,7 @@ violate the fail-safe rule (it's an explicit config, not silence). It's checked 
 ```powershell
 .\scripts\build.ps1      # compile
 .\scripts\start.ps1      # build + run
-.\scripts\publish.ps1 -SingleFile -Zip   # deployable self-contained build -> dist\CCube-v2-YYYYMMDD.zip
+.\scripts\publish.ps1 -SingleFile -Zip   # versioned self-contained build -> publish\v<version>\ + dist\CCube-v<version>-YYYYMMDD.zip
 .\scripts\watch-log.ps1  # watch live logs
 .\scripts\clear-history.ps1   # wipe dbo.ScanHistory on a TEST DB (asks to confirm; -IncludeCsv, -Force)
 ```
@@ -113,11 +114,14 @@ violate the fail-safe rule (it's an explicit config, not silence). It's checked 
 Or in **Visual Studio 2022**: open `CCube.slnx`, press **F5**. (Visual Studio is recommended for the
 WinForms drag-and-drop designer; VS Code works too but has no visual designer.)
 
-`publish.ps1` always copies `docs\QUICK-START.txt` to `README-FIRST.txt`,
-`database\01-ccube-schema.sql` to `ccube-schema.sql`, and the InExpress procedure to
-`usp_ValidateCase.sql` beside the exe; `-Zip` writes the
-hand-over zip to `dist\` (git-ignored). The publish output is **self-contained win-x64**, so the
-plant PC needs no .NET, Visual Studio, or SQL client installed.
+`publish.ps1` reads the version from `CCube\CCube.csproj` (`<Version>`), builds into
+`publish\v<version>\` (older version folders stay beside it), and copies `docs\QUICK-START.txt` to
+`README-FIRST.txt`, root `CHANGELOG.txt` to `CHANGELOG.txt`, `database\01-ccube-schema.sql` to
+`ccube-schema.sql`, and the InExpress procedure to `usp_ValidateCase.sql` beside the exe; `-Zip`
+writes the versioned hand-over zip to `dist\` (git-ignored). The publish output is
+**self-contained win-x64**, so the plant PC needs no .NET, Visual Studio, or SQL client installed.
+Daily log files under `%LocalAppData%\CCube\logs\` older than 6 months are deleted automatically
+(checked once per day; CSV history is untouched).
 
 To test without a PLC, use **Manual Scan**: it validates and saves through the same path as a
 case but sends nothing to the PLC. It still needs a working InExpress connection.

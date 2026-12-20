@@ -1,0 +1,30 @@
+C-CUBE CHANGELOG
+===============================================================================
+Newest release first. Each published version is kept in its own folder:
+    publish\v<version>\
+The published folder also includes this file as CHANGELOG.txt.
+
+v1.1.0 - 2026-12-20
+-------------------------------------------------------------------------------
+- ML+ logo (taskbar / window icon) now has a transparent background.
+- PMFTC logo in the app header keeps its white background for readability.
+- Added a fourth status indicator to the run screen: CCUBE DB (green OK, red
+  DOWN, or NOT SET when the optional CCube history database is not configured).
+  It is health-checked every 5 seconds off the scan loop so a slow history
+  server never delays the PLC verdict. Status order: InExpress, CCube DB, PLC,
+  Scanner.
+- Case Logs and Event Logs on screen are capped at 100 rows each (history in
+  the database/CSV is complete; this is only the on-screen display).
+- Automatic system log cleanup: daily log files under
+  %LocalAppData%\CCube\logs\ older than 6 months are removed automatically
+  (checked once per day; CSV history backups are not touched).
+- Versioned releases: scripts\publish.ps1 now builds into publish\v<version>\
+  so previous builds stay side by side, copies CHANGELOG.txt into the release,
+  and names the optional hand-over zip with the version.
+
+v1.0.0 - 2026-12-03 (baseline)
+-------------------------------------------------------------------------------
+- Baseline build kept from before versioned releases (previous publish output).
+- PLC + InExpress validation loop, manual scan, history to CCube DB + daily CSV
+  backup, Configuration with Active Directory roles, reject-exemption machine
+  list, light/dark theme, three-status health strip (PLC / InExpress / Scanner).
